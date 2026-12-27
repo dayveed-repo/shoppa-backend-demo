@@ -19,7 +19,8 @@ Use these names in code, routes and copy so both repos say the same thing.
 - NestJS 12, TypeScript `strict`, ESM (`"type": "module"`). Relative imports end in `.js`; `__dirname` doesn't exist (use `import.meta.dirname`).
 - HTTP adapter: Express (scaffold default).
 - Package manager: npm. Lint: oxlint (type-aware). Format: Prettier. Tests: Vitest, so mocks are `vi.fn()`, not `jest.fn()`.
-- Database / ORM: none yet. Decided per plan, then recorded here.
+- Database: PostgreSQL through Prisma ORM 7 (see Database).
+- Config: `@nestjs/config`, global, reads `.env`.
 - `GET /health` returns `{ "status": "ok" }`.
 
 ## Commands
@@ -36,14 +37,34 @@ Check `package.json` before running a script.
 | Unit tests | `npm run test` |
 | End-to-end tests | `npm run test:e2e` |
 | Coverage | `npm run test:cov` |
+| Regenerate Prisma client | `npm run db:generate` (also runs on install and before build) |
+| Write a migration (not applied) | `npm run db:migrate:create -- --name <name>` |
+| Apply migrations | `npm run db:migrate:deploy` (**only when the user says so**) |
+| Browse data | `npm run db:studio` |
 
 ## NestJS
 
 Nest 12 is likely newer than what you remember. Don't write Nest APIs from memory: load the matching skill in `.claude/skills/` (`nestjs`, `nestjs-feature`, `nestjs-data`, `nestjs-auth`, `nestjs-testing`, `nestjs-production`) and read the docs page it links. https://docs.nestjs.com/llms.txt indexes the docs.
 
-Nest has first-party packages for most backend needs. Check them before adding another library or writing your own: config (`@nestjs/config`), auth (`@nestjs/authentication`, `@nestjs/authorization`), databases (`@nestjs/drizzle`, `@nestjs/typeorm`), OpenAPI (`@nestjs/swagger`), WebSockets for chat (`@nestjs/websockets`), rate limiting (`@nestjs/throttler`), idempotency keys for payments (`@nestjs/idempotency`), health (`@nestjs/terminus`), events (`@nestjs/event-emitter`), queues (`@nestjs/bullmq`).
+Nest has first-party packages for most backend needs. Check them before adding another library or writing your own: config (`@nestjs/config`), auth (`@nestjs/authentication`, `@nestjs/authorization`), OpenAPI (`@nestjs/swagger`), WebSockets for chat (`@nestjs/websockets`), rate limiting (`@nestjs/throttler`), idempotency keys for payments (`@nestjs/idempotency`), health (`@nestjs/terminus`), events (`@nestjs/event-emitter`), queues (`@nestjs/bullmq`).
 
 Validation: Zod or another Standard Schema library with `@Body({ schema })` (`StandardSchemaValidationPipe`), or class-validator through `ValidationPipe` with `whitelist: true`. Pick one in the first feature that takes input and record it here.
+
+## Database
+
+PostgreSQL with Prisma ORM **7** (`prisma@7`, `@prisma/client@7`, `@prisma/adapter-pg`). Prisma 8 is a different API: don't upgrade or follow Prisma 8 docs. Read the v7 docs (https://www.prisma.io/docs/v7) and the Nest guide (https://docs.nestjs.com/data/prisma.md), plus the rules in the `nestjs-data` skill.
+
+- Schema: `prisma/schema.prisma`. CLI config: `prisma7.config.ts` (reads `DATABASE_URL` from `.env`). Migrations: `prisma/migrations/`.
+- The generated client is in `src/generated/prisma/` (gitignored, never edited). Import from `../generated/prisma/client.js`.
+- `PrismaService` (`src/prisma/`) is the one client. Feature modules import `PrismaModule` and inject it; never `new PrismaClient()`.
+- Every model change ships with a migration file written by `db:migrate:create`, in the same commit as the schema change. Never apply migrations, `db push` or reset any database unless the user says so in that conversation.
+- Models: singular PascalCase (`ShoppingList`), fields camelCase, tables mapped to snake_case plural with `@@map`. IDs are `String @id @default(uuid())`. Every model has `createdAt` and `updatedAt`.
+- Money columns are `Int` in minor units (or `BigInt` if a total can pass 2^53). Never `Float` or `Decimal` for money.
+- Timestamps are UTC (`@db.Timestamptz`).
+- Scope by owner in the `where` clause (`{ id, buyerId: user.id }`), not after loading.
+- Wallet and payment writes run in `prisma.$transaction`, never awaiting an outside HTTP call inside one.
+- Map unique violations (`P2002`) to 409 and not-found (`P2025`) to 404 instead of checking first.
+- Never return Prisma models directly: map to a response type.
 
 ## Structure
 
@@ -55,6 +76,8 @@ src/
   app.module.ts        # composes feature and infrastructure modules only
   common/              # guards, pipes, filters, interceptors (small, focused files)
   config/              # environment config and validation
+  generated/prisma/    # generated Prisma client (gitignored)
+  prisma/              # PrismaModule + PrismaService
   health/              # GET /health
   <feature>/
     <feature>.module.ts
@@ -63,6 +86,7 @@ src/
     <feature>.service.spec.ts
     dto/ or <feature>.schemas.ts
 test/                  # end-to-end tests (*.e2e-spec.ts)
+prisma/                # schema.prisma and migrations/
 prompts/               # feature plans (history)
 ```
 
@@ -83,8 +107,8 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 
 ## Testing
 
-- Unit tests sit beside the code as `*.spec.ts` and mock external dependencies. Write them for every critical or important rule as it is built (wallet balance, payment, offer acceptance, permissions), and run them before the step is called done.
-- End-to-end tests live in `test/` and run the real app with Supertest. Write them only for the critical flows agreed with the user, listed here once agreed:
+- Unit tests sit beside the code as `*.spec.ts` and mock external dependencies, `PrismaService` included (override it in `Test.createTestingModule`). Write them for every critical or important rule as it is built (wallet balance, payment, offer acceptance, permissions), and run them before the step is called done.
+- End-to-end tests live in `test/` and run the real app with Supertest against a separate test database (its own `DATABASE_URL`), never the dev database. Write them only for the critical flows agreed with the user, listed here once agreed:
   - _None agreed yet._
 - Add or update tests for every behaviour change. Never mark a check passed without running it.
 
@@ -113,7 +137,7 @@ For a new feature or a change across several files. Small fixes and questions sk
 6. **Close out.**
    - Run the plan's Verification and give the report described under Reporting.
    - Add a short `## Result` to the plan and set `Status: done`.
-   - Update this file: put each lasting decision in the section it belongs to. Replace rules that are no longer true instead of appending. Keep this file under 150 lines.
+   - Update this file: put each lasting decision in the section it belongs to. Replace rules that are no longer true instead of appending. Keep this file under 200 lines.
 
 ## Reporting
 
@@ -133,6 +157,6 @@ Lint, unit tests and build pass (and `test:e2e` when an e2e test exists for the 
 ## Ask first
 
 - Adding or upgrading dependencies.
-- Changing the database schema or writing migrations. Write migration files when asked; never apply them to any database unless the user says so.
+- Changing the database schema. Schema changes go in the plan; migration files are written but never applied unless the user says so.
 - Changing public routes or response shapes.
 - Deleting data.
