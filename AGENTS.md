@@ -122,7 +122,7 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 
 The user makes every commit and creates every branch. Never run `git add`, `git commit`, `git push`, `git switch -c` or any other command that changes git history or branches.
 
-- Each major feature gets its own branch from the default branch (`master`), named `feature/<short-kebab-name>`; fixes use `fix/<name>`, chores `chore/<name>`. Propose the name in the plan.
+- Each major feature gets its own branch from the default branch (`main`), named `feature/<short-kebab-name>`; fixes use `fix/<name>`, chores `chore/<name>`. Propose the name in the plan.
 - Break every plan into steps that are each one commit. After each step, stop and give: the files changed, the checks that passed, and a suggested message in Conventional Commits form (`feat(wallet): add balance endpoint`). Wait until the user says they've committed before starting the next step.
 
 ## How we build features
