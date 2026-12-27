@@ -1,13 +1,17 @@
 import { validateEnv } from './env.schema.js';
 
-const valid = { DATABASE_URL: 'postgresql://u:p@localhost:5432/shoppa' };
+const valid = {
+  DATABASE_URL: 'postgresql://u:p@localhost:5432/shoppa',
+  JWT_SIGNUP_SECRET: 's'.repeat(32),
+  OTP_CODE: '123456',
+};
 
 describe('validateEnv', () => {
   it('accepts a minimal config and fills defaults', () => {
     expect(validateEnv(valid)).toEqual({
       NODE_ENV: 'development',
       PORT: 3000,
-      DATABASE_URL: valid.DATABASE_URL,
+      ...valid,
     });
   });
 
@@ -16,7 +20,21 @@ describe('validateEnv', () => {
   });
 
   it('refuses a missing DATABASE_URL', () => {
-    expect(() => validateEnv({})).toThrow(/DATABASE_URL/);
+    expect(() => validateEnv({ ...valid, DATABASE_URL: undefined })).toThrow(
+      /DATABASE_URL/,
+    );
+  });
+
+  it('refuses a short sign-up secret', () => {
+    expect(() => validateEnv({ ...valid, JWT_SIGNUP_SECRET: 'short' })).toThrow(
+      /JWT_SIGNUP_SECRET: must be at least 32 characters/,
+    );
+  });
+
+  it.each(['12345', '1234567', 'abcdef'])('refuses OTP_CODE %j', (code) => {
+    expect(() => validateEnv({ ...valid, OTP_CODE: code })).toThrow(
+      /OTP_CODE: must be exactly 6 digits/,
+    );
   });
 
   it('refuses a DATABASE_URL that is not Postgres', () => {
@@ -27,7 +45,7 @@ describe('validateEnv', () => {
 
   it('never puts the bad value in the error', () => {
     const secret = 'mysql://admin:hunter2@db';
-    expect(() => validateEnv({ DATABASE_URL: secret })).toThrow(
+    expect(() => validateEnv({ ...valid, DATABASE_URL: secret })).toThrow(
       expect.objectContaining({
         message: expect.not.stringContaining('hunter2'),
       }),

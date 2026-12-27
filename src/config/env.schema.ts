@@ -14,6 +14,10 @@ export const envSchema = z.object({
     .string()
     .trim()
     .regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// connection string'),
+  /** Signs the short-lived pass that proves a phone was verified. 32+ characters. */
+  JWT_SIGNUP_SECRET: z.string().min(32, 'must be at least 32 characters'),
+  /** The fixed verification code (no SMS service yet). Exactly 6 digits. */
+  OTP_CODE: z.string().regex(/^\d{6}$/, 'must be exactly 6 digits'),
 });
 
 export type Env = z.infer<typeof envSchema>;
