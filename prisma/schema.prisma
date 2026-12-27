@@ -10,3 +10,45 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+// ---------- Auth (prompts/01-auth.md) ----------
+
+/// What the user mainly does on Shoppa. Locked to BUY until the shopper path exists.
+enum UserGoal {
+  BUY
+  EARN
+
+  @@map("user_goal")
+}
+
+model User {
+  id            String         @id @default(uuid()) @db.Uuid
+  firstName     String         @map("first_name")
+  lastName      String         @map("last_name")
+  /// Trimmed and lowercased before saving and before every lookup.
+  email         String         @unique
+  /// E.164, e.g. +2348031234567.
+  phone         String         @unique
+  /// argon2id hash. Never returned by the API.
+  passwordHash  String         @map("password_hash")
+  avatarUrl     String?        @map("avatar_url")
+  goal          UserGoal       @default(BUY)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+  refreshTokens RefreshToken[]
+
+  @@map("users")
+}
+
+/// One row per live refresh token. Only a hash is stored; rotating deletes the old row.
+model RefreshToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
