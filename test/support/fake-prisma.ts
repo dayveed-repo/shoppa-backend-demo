@@ -217,6 +217,16 @@ export function createFakePrisma() {
       .filter((i) => i.messageId === messageId)
       .sort((a, b) => a.position - b.position);
 
+  /** A message as the service selects it: its fields plus photos in order. */
+  const withImages = (m: MessageRow) => ({
+    ...m,
+    images: imagesOf(m.id).map(({ url, width, height }) => ({
+      url,
+      width,
+      height,
+    })),
+  });
+
   /** A chat filter that also understands `messages: { some: {...} }`. */
   const chatMatches =
     (where: Where) =>
@@ -467,6 +477,25 @@ export function createFakePrisma() {
               },
             };
           }),
+      /** Moves a chat's last-message time, as a send does. */
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: { lastMessageAt: Date };
+        select?: unknown;
+      }) => {
+        const c = conversations.find((row) => row.id === where.id);
+        if (!c) {
+          throw new Prisma.PrismaClientKnownRequestError('Record not found', {
+            code: 'P2025',
+            clientVersion: 'fake',
+          });
+        }
+        c.lastMessageAt = data.lastMessageAt;
+        return { id: c.id };
+      },
       findFirst: async ({ where }: { where: Where; select?: unknown }) => {
         const c = conversations.find(chatMatches(where));
         if (!c) return null;
@@ -485,6 +514,97 @@ export function createFakePrisma() {
           },
           post: withChildren(posts.find((p) => p.id === c.postId)!),
         };
+      },
+    },
+    /**
+     * Messages with their photos, as the message service selects them, and
+     * the (sender, clientId) unique rule with Prisma's real P2002.
+     */
+    message: {
+      count: async ({ where }: { where: Where }) =>
+        messages.filter((m) => matches(m, where)).length,
+      findMany: async ({
+        where,
+        orderBy,
+        skip = 0,
+        take,
+      }: {
+        where: Where;
+        orderBy: Order[];
+        skip?: number;
+        take?: number;
+        select?: unknown;
+      }) =>
+        messages
+          .filter((m) => matches(m, where))
+          .sort(byOrder<MessageRow>(orderBy))
+          .slice(skip, take === undefined ? undefined : skip + take)
+          .map(withImages),
+      findFirst: async ({ where }: { where: Where; select?: unknown }) => {
+        const row = messages.find((m) => matches(m, where));
+        return row ? withImages(row) : null;
+      },
+      create: async ({
+        data,
+      }: {
+        data: {
+          conversationId: string;
+          senderId: string;
+          clientId: string | null;
+          body: string | null;
+          createdAt?: Date;
+          images: {
+            create: {
+              url: string;
+              width: number;
+              height: number;
+              position: number;
+            }[];
+          };
+        };
+        select?: unknown;
+      }) => {
+        if (!conversations.some((c) => c.id === data.conversationId)) {
+          throw missingRelation();
+        }
+        if (
+          data.clientId &&
+          messages.some(
+            (m) => m.senderId === data.senderId && m.clientId === data.clientId,
+          )
+        ) {
+          throw uniqueClash('clientId');
+        }
+        const row: MessageRow = {
+          id: randomUUID(),
+          conversationId: data.conversationId,
+          senderId: data.senderId,
+          body: data.body,
+          clientId: data.clientId,
+          readAt: null,
+          createdAt: data.createdAt ?? new Date(),
+        };
+        messages.push(row);
+        for (const image of data.images.create) {
+          messageImages.push({
+            id: randomUUID(),
+            messageId: row.id,
+            createdAt: row.createdAt,
+            ...image,
+          });
+        }
+        return withImages(row);
+      },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: Where;
+        data: { readAt: Date };
+      }) => {
+        const hit = messages.filter((m) => matches(m, where));
+        for (const m of hit) m.readAt = data.readAt;
+        return { count: hit.length };
       },
     },
     user: {
