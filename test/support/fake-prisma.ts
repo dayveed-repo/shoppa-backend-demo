@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../src/generated/prisma/client.js';
 
 /**
- * An in-memory stand-in for the parts of PrismaService the auth code uses.
+ * An in-memory stand-in for the parts of PrismaService the auth and post code use.
  * Enforces the same unique fields (phone, email, tokenHash) and throws
  * Prisma's real P2002 error, so clash handling is tested for real.
  * The database itself is covered by the end-to-end tests (step 8).
@@ -26,6 +26,41 @@ interface TokenRow {
   tokenHash: string;
   expiresAt: Date;
   createdAt: Date;
+}
+
+interface PostRow {
+  id: string;
+  buyerId: string;
+  category: string;
+  note: string;
+  budgetAmount: number;
+  currency: string;
+  paymentType: 'FULL' | 'TWO_INSTALMENTS' | 'THREE_INSTALMENTS';
+  deliveryAddress: string;
+  status: 'OPEN';
+  createdAt: Date;
+  updatedAt: Date;
+  items: {
+    id: string;
+    name: string;
+    imageUrl: string | null;
+    position: number;
+  }[];
+  instalments: { id: string; position: number; amount: number }[];
+}
+
+interface PostCreateData {
+  buyerId: string;
+  category: string;
+  note: string;
+  budgetAmount: number;
+  currency?: string;
+  paymentType: PostRow['paymentType'];
+  deliveryAddress: string;
+  items: {
+    create: { name: string; imageUrl: string | null; position: number }[];
+  };
+  instalments: { create: { position: number; amount: number }[] };
 }
 
 type Where = Record<string, unknown>;
@@ -52,10 +87,47 @@ const uniqueClash = (field: string) =>
 export function createFakePrisma() {
   const users: UserRow[] = [];
   const refreshTokens: TokenRow[] = [];
+  const posts: PostRow[] = [];
 
   const client = {
     users,
     refreshTokens,
+    posts,
+    /** Nested create of a post with its items and instalments, like Prisma's. */
+    post: {
+      create: async ({ data }: { data: PostCreateData }) => {
+        if (!users.some((u) => u.id === data.buyerId)) {
+          throw new Prisma.PrismaClientKnownRequestError(
+            'Foreign key constraint violated',
+            { code: 'P2003', clientVersion: 'fake' },
+          );
+        }
+        const now = new Date();
+        const row: PostRow = {
+          id: randomUUID(),
+          buyerId: data.buyerId,
+          category: data.category,
+          note: data.note,
+          budgetAmount: data.budgetAmount,
+          currency: data.currency ?? 'NGN',
+          paymentType: data.paymentType,
+          deliveryAddress: data.deliveryAddress,
+          status: 'OPEN',
+          createdAt: now,
+          updatedAt: now,
+          items: data.items.create.map((item) => ({
+            id: randomUUID(),
+            ...item,
+          })),
+          instalments: data.instalments.create.map((plan) => ({
+            id: randomUUID(),
+            ...plan,
+          })),
+        };
+        posts.push(row);
+        return structuredClone(row);
+      },
+    },
     user: {
       findFirst: async ({
         where,

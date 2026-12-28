@@ -9,6 +9,7 @@ import { PrismaExceptionFilter } from './common/prisma-exception.filter.js';
 import { UserThrottlerGuard } from './common/user-throttler.guard.js';
 import { validateEnv } from './config/env.schema.js';
 import { HealthModule } from './health/health.module.js';
+import { PostsModule } from './posts/posts.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 import { UsersModule } from './users/users.module.js';
@@ -24,6 +25,7 @@ import { UsersModule } from './users/users.module.js';
     AuthModule,
     UsersModule,
     UploadsModule,
+    PostsModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },
