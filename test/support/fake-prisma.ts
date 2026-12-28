@@ -80,6 +80,7 @@ interface ConversationRow {
   postId: string;
   buyerId: string;
   shopperId: string;
+  lastMessageAt: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -88,7 +89,9 @@ interface MessageRow {
   id: string;
   conversationId: string;
   senderId: string;
-  body: string;
+  body: string | null;
+  clientId: string | null;
+  readAt: Date | null;
   createdAt: Date;
 }
 
@@ -102,7 +105,10 @@ interface OfferCreateData {
       postId: string;
       buyerId: string;
       shopperId: string;
-      messages: { create: { senderId: string; body: string } };
+      lastMessageAt?: Date;
+      messages: {
+        create: { senderId: string; body: string; createdAt?: Date };
+      };
     };
   };
 }
@@ -330,6 +336,7 @@ export function createFakePrisma() {
           postId: chat.postId,
           buyerId: chat.buyerId,
           shopperId: chat.shopperId,
+          lastMessageAt: chat.lastMessageAt ?? now,
           createdAt: now,
           updatedAt: now,
         };
@@ -340,7 +347,9 @@ export function createFakePrisma() {
           conversationId: conversation.id,
           senderId: chat.messages.create.senderId,
           body: chat.messages.create.body,
-          createdAt: now,
+          clientId: null,
+          readAt: null,
+          createdAt: chat.messages.create.createdAt ?? now,
         });
         return { ...offer, conversation: { id: conversation.id } };
       },

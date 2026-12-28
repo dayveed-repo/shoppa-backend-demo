@@ -62,6 +62,8 @@ export class OffersService {
     });
     if (existing) throw new ConflictException(REPEAT_OFFER_MESSAGE);
 
+    // The offer's message is the chat's first, so the chat's last-message time is now.
+    const now = new Date();
     try {
       const offer = await this.prisma.offer.create({
         data: {
@@ -74,8 +76,13 @@ export class OffersService {
               postId,
               buyerId: post.buyerId,
               shopperId,
+              lastMessageAt: now,
               messages: {
-                create: { senderId: shopperId, body: body.message },
+                create: {
+                  senderId: shopperId,
+                  body: body.message,
+                  createdAt: now,
+                },
               },
             },
           },

@@ -96,6 +96,16 @@ describe('OffersService', () => {
       ]);
     });
 
+    it('dates the chat’s last message to the offer’s message, so the chat sorts by it', async () => {
+      const shopper = await user('+2348031234568');
+      await service.create(shopper, postId, offer);
+
+      const [chat] = prisma.conversations;
+      const [first] = prisma.messages;
+      expect(chat.lastMessageAt).toBeInstanceOf(Date);
+      expect(chat.lastMessageAt).toEqual(first.createdAt);
+    });
+
     it('allows a price above the buyer’s budget', async () => {
       const shopper = await user('+2348031234568');
       const result = await service.create(shopper, postId, {

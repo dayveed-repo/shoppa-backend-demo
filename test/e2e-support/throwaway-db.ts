@@ -16,6 +16,7 @@ const ROOT = join(import.meta.dirname, '..', '..');
 
 /** Everything the Shoppa migrations create, dropped in this order. */
 const OWNED_TABLES = [
+  'message_images',
   'messages',
   'conversations',
   'offers',
