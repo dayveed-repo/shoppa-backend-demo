@@ -4,6 +4,8 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { pageInfo } from '../common/paging.js';
+import { UUID } from '../common/uuid.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { SESSION_ENDED_MESSAGE } from '../auth/token.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -22,9 +24,6 @@ import {
 } from './posts.schemas.js';
 
 export const POST_NOT_FOUND = 'Post not found.';
-
-/** Post ids are UUIDs; anything else can't be a post (answered as 404). */
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const CHILDREN = {
   items: { orderBy: { position: 'asc' } },
@@ -113,10 +112,7 @@ export class PostsService {
     ]);
     return {
       posts: rows.map(toPostSummary),
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
+      ...pageInfo({ page, limit }, total),
     };
   }
 

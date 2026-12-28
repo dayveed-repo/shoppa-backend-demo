@@ -1,3 +1,4 @@
+import type { PageInfo } from '../common/paging.js';
 import type { PaymentType, PostStatus } from '../generated/prisma/enums.js';
 
 /** What the API returns for a post. Amounts are in the currency's smallest unit. */
@@ -109,10 +110,6 @@ export function toPostSummary(row: PostSummaryRow): PostSummary {
 }
 
 /** GET /me/posts: one page, newest first. */
-export interface PostPage {
+export interface PostPage extends PageInfo {
   posts: PostSummary[];
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
 }

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../src/generated/prisma/client.js';
 
 /**
- * An in-memory stand-in for the parts of PrismaService the auth and post code use.
+ * An in-memory stand-in for the parts of PrismaService the auth, post and offer code use.
  * Enforces the same unique fields (phone, email, tokenHash) and throws
  * Prisma's real P2002 error, so clash handling is tested for real.
  * The database itself is covered by the end-to-end tests (step 8).
@@ -63,6 +63,50 @@ interface PostCreateData {
   instalments: { create: { position: number; amount: number }[] };
 }
 
+interface OfferRow {
+  id: string;
+  postId: string;
+  shopperId: string;
+  priceAmount: number;
+  currency: string;
+  status: 'PENDING';
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface ConversationRow {
+  id: string;
+  offerId: string;
+  postId: string;
+  buyerId: string;
+  shopperId: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface MessageRow {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  body: string;
+  createdAt: Date;
+}
+
+interface OfferCreateData {
+  postId: string;
+  shopperId: string;
+  priceAmount: number;
+  currency?: string;
+  conversation: {
+    create: {
+      postId: string;
+      buyerId: string;
+      shopperId: string;
+      messages: { create: { senderId: string; body: string } };
+    };
+  };
+}
+
 type Where = Record<string, unknown>;
 
 type Order = Record<string, 'asc' | 'desc'>;
@@ -101,6 +145,12 @@ const pick = <T extends object>(row: T, select?: Record<string, boolean>) =>
     ? Object.fromEntries(Object.keys(select).map((k) => [k, row[k as keyof T]]))
     : { ...row };
 
+const missingRelation = () =>
+  new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', {
+    code: 'P2003',
+    clientVersion: 'fake',
+  });
+
 const uniqueClash = (field: string) =>
   new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
     code: 'P2002',
@@ -112,11 +162,22 @@ export function createFakePrisma() {
   const users: UserRow[] = [];
   const refreshTokens: TokenRow[] = [];
   const posts: PostRow[] = [];
+  const offers: OfferRow[] = [];
+  const conversations: ConversationRow[] = [];
+  const messages: MessageRow[] = [];
+
+  const conversationOf = (offerId: string) => {
+    const row = conversations.find((c) => c.offerId === offerId);
+    return row ? { id: row.id } : null;
+  };
 
   const client = {
     users,
     refreshTokens,
     posts,
+    offers,
+    conversations,
+    messages,
     /** Array form only: runs the queries and returns their results in order. */
     $transaction: async <T extends readonly unknown[]>(queries: T) =>
       Promise.all(queries) as Promise<{
@@ -188,6 +249,100 @@ export function createFakePrisma() {
         };
         posts.push(row);
         return structuredClone(row);
+      },
+    },
+    /** Offers with the nested conversation and first message, like Prisma's. */
+    offer: {
+      findFirst: async ({ where }: { where: Where; select?: unknown }) => {
+        const row = offers.find((o) => matches(o, where));
+        return row ? { ...row } : null;
+      },
+      count: async ({ where }: { where: Where }) =>
+        offers.filter((o) => matches(o, where)).length,
+      findMany: async ({
+        where,
+        orderBy,
+        skip = 0,
+        take,
+      }: {
+        where: Where;
+        orderBy: Order[];
+        skip?: number;
+        take?: number;
+        select?: unknown;
+      }) =>
+        offers
+          .filter((o) => matches(o, where))
+          .sort(byOrder<OfferRow>(orderBy))
+          .slice(skip, take === undefined ? undefined : skip + take)
+          .map((o) => {
+            const shopper = users.find((u) => u.id === o.shopperId)!;
+            return {
+              id: o.id,
+              priceAmount: o.priceAmount,
+              currency: o.currency,
+              status: o.status,
+              createdAt: o.createdAt,
+              conversation: conversationOf(o.id),
+              shopper: {
+                id: shopper.id,
+                firstName: shopper.firstName,
+                lastName: shopper.lastName,
+                avatarUrl: shopper.avatarUrl,
+              },
+            };
+          }),
+      create: async ({
+        data,
+      }: {
+        data: OfferCreateData;
+        include?: unknown;
+      }) => {
+        const chat = data.conversation.create;
+        if (
+          !posts.some((p) => p.id === data.postId) ||
+          !users.some((u) => u.id === data.shopperId) ||
+          !users.some((u) => u.id === chat.buyerId)
+        ) {
+          throw missingRelation();
+        }
+        if (
+          offers.some(
+            (o) => o.postId === data.postId && o.shopperId === data.shopperId,
+          )
+        ) {
+          throw uniqueClash('postId');
+        }
+        const now = new Date();
+        const offer: OfferRow = {
+          id: randomUUID(),
+          postId: data.postId,
+          shopperId: data.shopperId,
+          priceAmount: data.priceAmount,
+          currency: data.currency ?? 'NGN',
+          status: 'PENDING',
+          createdAt: now,
+          updatedAt: now,
+        };
+        const conversation: ConversationRow = {
+          id: randomUUID(),
+          offerId: offer.id,
+          postId: chat.postId,
+          buyerId: chat.buyerId,
+          shopperId: chat.shopperId,
+          createdAt: now,
+          updatedAt: now,
+        };
+        offers.push(offer);
+        conversations.push(conversation);
+        messages.push({
+          id: randomUUID(),
+          conversationId: conversation.id,
+          senderId: chat.messages.create.senderId,
+          body: chat.messages.create.body,
+          createdAt: now,
+        });
+        return { ...offer, conversation: { id: conversation.id } };
       },
     },
     user: {
