@@ -16,6 +16,9 @@ const ROOT = join(import.meta.dirname, '..', '..');
 
 /** Everything the Shoppa migrations create, dropped in this order. */
 const OWNED_TABLES = [
+  'messages',
+  'conversations',
+  'offers',
   'post_instalments',
   'post_items',
   'posts',
@@ -23,7 +26,12 @@ const OWNED_TABLES = [
   'users',
   '_prisma_migrations',
 ];
-const OWNED_TYPES = ['payment_type', 'post_status', 'user_goal'];
+const OWNED_TYPES = [
+  'offer_status',
+  'payment_type',
+  'post_status',
+  'user_goal',
+];
 
 function fileEnv(): Record<string, string> {
   const path = join(ROOT, '.env');

@@ -13,7 +13,7 @@ datasource db {
 
 // ---------- Auth (prompts/01-auth.md) ----------
 
-/// What the user mainly does on Shoppa. Locked to BUY until the shopper path exists.
+/// What the user mainly does on Shoppa. The app signs up BUY only; EARN (shoppers) comes through the API for now.
 enum UserGoal {
   BUY
   EARN
@@ -22,21 +22,25 @@ enum UserGoal {
 }
 
 model User {
-  id            String         @id @default(uuid()) @db.Uuid
-  firstName     String         @map("first_name")
-  lastName      String         @map("last_name")
+  id                   String         @id @default(uuid()) @db.Uuid
+  firstName            String         @map("first_name")
+  lastName             String         @map("last_name")
   /// Trimmed and lowercased before saving and before every lookup.
-  email         String         @unique
+  email                String         @unique
   /// E.164, e.g. +2348031234567.
-  phone         String         @unique
+  phone                String         @unique
   /// argon2id hash. Never returned by the API.
-  passwordHash  String         @map("password_hash")
-  avatarUrl     String?        @map("avatar_url")
-  goal          UserGoal       @default(BUY)
-  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz
-  refreshTokens RefreshToken[]
-  posts         Post[]
+  passwordHash         String         @map("password_hash")
+  avatarUrl            String?        @map("avatar_url")
+  goal                 UserGoal       @default(BUY)
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+  refreshTokens        RefreshToken[]
+  posts                Post[]
+  offers               Offer[]
+  buyerConversations   Conversation[] @relation("ConversationBuyer")
+  shopperConversations Conversation[] @relation("ConversationShopper")
+  messages             Message[]
 
   @@map("users")
 }
@@ -92,6 +96,8 @@ model Post {
   buyer           User             @relation(fields: [buyerId], references: [id], onDelete: Cascade)
   items           PostItem[]
   instalments     PostInstalment[]
+  offers          Offer[]
+  conversations   Conversation[]
 
   @@index([buyerId, createdAt])
   @@map("posts")
@@ -127,4 +133,68 @@ model PostInstalment {
 
   @@unique([postId, position])
   @@map("post_instalments")
+}
+
+// ---------- Offers (prompts/04-offers.md) ----------
+
+/// ACCEPTED and DECLINED come with the accept feature.
+enum OfferStatus {
+  PENDING
+
+  @@map("offer_status")
+}
+
+/// A shopper's price for doing a post's shopping. One per shopper per post.
+model Offer {
+  id           String        @id @default(uuid()) @db.Uuid
+  postId       String        @map("post_id") @db.Uuid
+  shopperId    String        @map("shopper_id") @db.Uuid
+  /// In the currency's smallest unit (kobo for NGN), so ₦48,500 = 4850000.
+  priceAmount  Int           @map("price_amount")
+  /// ISO 4217 code. Only NGN for now.
+  currency     String        @default("NGN")
+  status       OfferStatus   @default(PENDING)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  post         Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  shopper      User          @relation(fields: [shopperId], references: [id], onDelete: Cascade)
+  conversation Conversation?
+
+  @@unique([postId, shopperId])
+  @@index([postId, createdAt])
+  @@map("offers")
+}
+
+/// The chat between a post's buyer and one shopper, opened by the shopper's offer.
+model Conversation {
+  id        String    @id @default(uuid()) @db.Uuid
+  offerId   String    @unique @map("offer_id") @db.Uuid
+  postId    String    @map("post_id") @db.Uuid
+  buyerId   String    @map("buyer_id") @db.Uuid
+  shopperId String    @map("shopper_id") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  offer     Offer     @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  post      Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  buyer     User      @relation("ConversationBuyer", fields: [buyerId], references: [id], onDelete: Cascade)
+  shopper   User      @relation("ConversationShopper", fields: [shopperId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  @@index([buyerId])
+  @@index([shopperId])
+  @@map("conversations")
+}
+
+/// One chat message. The first is the shopper's offer message.
+model Message {
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @map("conversation_id") @db.Uuid
+  senderId       String       @map("sender_id") @db.Uuid
+  body           String
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
 }
