@@ -6,29 +6,35 @@ import { AccessTokenGuard } from './auth/access-token.guard.js';
 import { AuthModule } from './auth/auth.module.js';
 import { createValidationPipe } from './common/validation.pipe.js';
 import { PrismaExceptionFilter } from './common/prisma-exception.filter.js';
+import { UserThrottlerGuard } from './common/user-throttler.guard.js';
 import { validateEnv } from './config/env.schema.js';
 import { HealthModule } from './health/health.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { UploadsModule } from './uploads/uploads.module.js';
 import { UsersModule } from './users/users.module.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
-    // 60 requests a minute per IP by default; sensitive routes lower it with @Throttle.
+    // 60 requests a minute by default (per user when signed in, else per IP);
+    // sensitive routes lower it with @Throttle.
     ThrottlerModule.forRoot({ throttlers: [{ ttl: 60_000, limit: 60 }] }),
     PrismaModule,
     HealthModule,
     AuthModule,
     UsersModule,
+    UploadsModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },
     { provide: APP_FILTER, useClass: PrismaExceptionFilter },
-    // useExisting so tests can swap the guard with overrideProvider(ThrottlerGuard).
-    ThrottlerGuard,
-    { provide: APP_GUARD, useExisting: ThrottlerGuard },
-    // Every route needs an access token unless marked @Public().
+    // Guards run in this order. First: every route needs an access token
+    // unless marked @Public(), which also tells the rate limit who is calling.
     { provide: APP_GUARD, useExisting: AccessTokenGuard },
+    // Then the rate limit. Provided as ThrottlerGuard so tests can still
+    // swap it with overrideProvider(ThrottlerGuard).
+    { provide: ThrottlerGuard, useClass: UserThrottlerGuard },
+    { provide: APP_GUARD, useExisting: ThrottlerGuard },
   ],
 })
 export class AppModule {}

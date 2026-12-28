@@ -84,3 +84,49 @@ describe('CloudinaryService.uploadAvatar', () => {
     );
   });
 });
+
+describe('CloudinaryService.uploadItemImage', () => {
+  beforeEach(() => uploadStream.mockReset());
+
+  it('sends the bytes to the items folder at 512 × 512 and returns the https URL', async () => {
+    const url =
+      'https://res.cloudinary.com/demo-cloud/image/upload/v1/shoppa/items/a.jpg';
+    const end = cloudinaryAnswers(undefined, { secure_url: url });
+    const bytes = Buffer.from('item');
+
+    await expect(service.uploadItemImage(bytes)).resolves.toBe(url);
+    expect(end).toHaveBeenCalledWith(bytes);
+    expect(uploadStream.mock.calls[0][0]).toMatchObject({
+      folder: 'shoppa/items',
+      allowed_formats: ['png', 'jpg', 'jpeg'],
+      transformation: [
+        { width: 512, height: 512, crop: 'fill', gravity: 'auto' },
+      ],
+    });
+  });
+
+  it('answers 503 with the same plain message when Cloudinary fails', async () => {
+    cloudinaryAnswers({ message: 'Invalid api_key' });
+    await expect(service.uploadItemImage(Buffer.from('x'))).rejects.toThrow(
+      new ServiceUnavailableException(UPLOAD_FAILED_MESSAGE),
+    );
+  });
+});
+
+describe('CloudinaryService.isOwnItemImage', () => {
+  it.each([
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1/shoppa/items/a.jpg',
+    'https://res.cloudinary.com/demo-cloud/image/upload/shoppa/items/a.png',
+  ])('accepts our item photo %s', (url) => {
+    expect(service.isOwnItemImage(url)).toBe(true);
+  });
+
+  it.each([
+    'https://res.cloudinary.com/other-cloud/image/upload/v1/shoppa/items/a.jpg',
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1/shoppa/avatars/a.jpg',
+    'https://res.cloudinary.com/demo-cloud-x/image/upload/shoppa/items/a.jpg',
+    'https://example.com/shoppa/items/a.jpg',
+  ])('refuses %s', (url) => {
+    expect(service.isOwnItemImage(url)).toBe(false);
+  });
+});

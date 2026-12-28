@@ -137,7 +137,10 @@ describe('Auth routes (HTTP)', () => {
         {},
         'not-an-image.gif',
       ).expect(400);
-      expect(res.body.message).toBe('Choose a PNG or JPEG image.');
+      expect(res.body.message).toEqual(['Choose a PNG or JPEG image.']);
+      expect(res.body.fields).toEqual({
+        avatar: 'Choose a PNG or JPEG image.',
+      });
       expect(prisma.users).toHaveLength(0);
     });
 
