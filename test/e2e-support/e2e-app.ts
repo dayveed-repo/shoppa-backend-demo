@@ -44,9 +44,9 @@ export async function createE2eApp() {
   };
 }
 
-/** Empties every table between tests (posts, items and tokens go with their users). */
+/** Empties every Shoppa table between tests. */
 export async function emptyTables(prisma: PrismaService): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "post_instalments", "post_items", "posts", "refresh_tokens", "users" RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE "messages", "conversations", "offers", "post_instalments", "post_items", "posts", "refresh_tokens", "users" RESTART IDENTITY CASCADE',
   );
 }
