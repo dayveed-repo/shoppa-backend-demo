@@ -2,8 +2,10 @@ import { validateEnv } from './env.schema.js';
 
 const valid = {
   DATABASE_URL: 'postgresql://u:p@localhost:5432/shoppa',
+  JWT_ACCESS_SECRET: 'a'.repeat(32),
   JWT_SIGNUP_SECRET: 's'.repeat(32),
   OTP_CODE: '123456',
+  CLOUDINARY_URL: 'cloudinary://key:secret@demo-cloud',
 };
 
 describe('validateEnv', () => {
@@ -41,6 +43,12 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ DATABASE_URL: 'mysql://x' })).toThrow(
       /postgresql:\/\//,
     );
+  });
+
+  it('refuses a CLOUDINARY_URL in the wrong shape', () => {
+    expect(() =>
+      validateEnv({ ...valid, CLOUDINARY_URL: 'https://demo-cloud' }),
+    ).toThrow(/CLOUDINARY_URL: must look like cloudinary:\/\//);
   });
 
   it('never puts the bad value in the error', () => {

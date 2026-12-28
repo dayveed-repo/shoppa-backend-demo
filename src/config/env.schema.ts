@@ -14,10 +14,20 @@ export const envSchema = z.object({
     .string()
     .trim()
     .regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// connection string'),
+  /** Signs access tokens (1 hour). 32+ characters, different from the others. */
+  JWT_ACCESS_SECRET: z.string().min(32, 'must be at least 32 characters'),
   /** Signs the short-lived pass that proves a phone was verified. 32+ characters. */
   JWT_SIGNUP_SECRET: z.string().min(32, 'must be at least 32 characters'),
   /** The fixed verification code (no SMS service yet). Exactly 6 digits. */
   OTP_CODE: z.string().regex(/^\d{6}$/, 'must be exactly 6 digits'),
+  /** From the Cloudinary dashboard: cloudinary://API_KEY:API_SECRET@CLOUD_NAME */
+  CLOUDINARY_URL: z
+    .string()
+    .trim()
+    .regex(
+      /^cloudinary:\/\/[^:/@\s]+:[^@\s]+@[^\s/]+$/,
+      'must look like cloudinary://API_KEY:API_SECRET@CLOUD_NAME',
+    ),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -38,7 +38,7 @@ Answered one by one (2026-12-28):
 - **Country:** Nigeria only (+234), as in the design. Numbers are stored in E.164 (`+2348031234567`), so other countries can be added later.
 - **Order of checks:** the phone number is checked for an existing account when the code is requested, so a taken number fails on the first screen, not at the end.
 - **Sign-up token:** verifying the code returns a short-lived (30 min) "sign-up token" proving the phone was verified. Registration needs it, so nobody can register a number they haven't verified.
-- **Tokens:** access token 1 hour; refresh token 30 days, stored hashed in the database, rotated on every refresh (the old one stops working), deleted on log out.
+- **Tokens:** access token 1 hour (JWT); refresh token 30 days, a random 256-bit string (not a JWT, so no refresh secret), stored as a SHA-256 hash, rotated on every refresh (the old one stops working), deleted on log out.
 - **Rate limits:** code requests and log in: 5 per minute per IP; everything else 60 per minute.
 - **Image size:** 5 MB maximum; Cloudinary resizes to 512 × 512 and stores it in a `shoppa/avatars` folder.
 - **Same answer for unknown phone and wrong password:** "Phone number or password is incorrect", so the API doesn't reveal who has an account.
@@ -100,7 +100,7 @@ model RefreshToken {
 }
 ```
 
-New env values (added to `.env.example`, never committed with values): `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_SIGNUP_SECRET` (each 32+ characters), `OTP_CODE` (6 digits, e.g. `123456`), `CLOUDINARY_URL` (from the Cloudinary dashboard). The app refuses to start if any is missing or too short.
+New env values (added to `.env.example`, never committed with values): `JWT_ACCESS_SECRET`, `JWT_SIGNUP_SECRET` (each 32+ characters), `OTP_CODE` (6 digits, e.g. `123456`), `CLOUDINARY_URL` (from the Cloudinary dashboard). The app refuses to start if any is missing or too short.
 
 Mobile must pick up: every route above, the `user` shape, the error messages, `expiresInSeconds` for the resend timer.
 
@@ -115,7 +115,7 @@ Each step is one commit. Stop after each and wait for the user to commit.
 5. **Image upload.** `UploadsModule` with a `CloudinaryService` (upload stream, folder, resize); file pipe accepting only PNG and JPEG by file contents (not just the extension), 5 MB. Tests with Cloudinary mocked: accepted, wrong type, too large. Commit: `feat(uploads): upload profile images to Cloudinary`
 6. **Register.** `POST /auth/register`: checks sign-up token, uploads the image if sent, creates the user, issues tokens. Phone or email taken gives 409 with a message naming which. Tests. Commit: `feat(auth): register users`
 7. **Log in, tokens and me.** `TokenService` (access and refresh; refresh stored hashed, rotated), `JwtAuthGuard` plus `@CurrentUser()`, `POST /auth/login`, `/auth/refresh`, `/auth/logout`, `UsersModule` with `GET /users/me`. Tests: log in with `0803…` or `+234…`, wrong password and unknown phone give the same 401, refresh rotates and the old token fails, logout revokes. Commit: `feat(auth): add login, token refresh and current user`
-8. **End-to-end.** Supertest: full sign-up (request code, verify, register with an image, Cloudinary mocked) then log in, refresh and `/users/me`; plus duplicate phone and email. Runs against `TEST_DATABASE_URL`; needs the migration applied to the test database only, with your OK. Commit: `test(auth): add sign-up and login end-to-end tests`
+8. **End-to-end.** Supertest: full sign-up (request code, verify, register with an image, Cloudinary mocked) then log in, refresh and `/users/me`; plus duplicate phone and email. Runs against the throwaway database (`THROW_AWAY_DB` in `.env`), schema `public`: the run applies the migrations, empties the tables between tests, and when it ends drops the tables, the `user_goal` enum and `_prisma_migrations`. It never creates or drops a schema. Commit: `test(auth): add sign-up and login end-to-end tests`
 9. **Docs.** AGENTS.md: auth rules (guard on by default, `@Public()`-style opt-out, never return the hash), the e2e flow list. Commit: `docs(auth): record auth rules`
 
 ## Tests
@@ -126,9 +126,20 @@ Each step is one commit. Stop after each and wait for the user to commit.
 ## Verification
 
 - `npm run lint`, `npm run test`, `npm run build` pass after each step.
-- `npm run test:e2e` passes once the test database exists and you've approved applying the migration there.
+- `npm run test:e2e` passes against the throwaway database (approved 2026-12-28), leaving it as it found it.
 - Manual: with the dev database migrated (your call), `curl` through sign-up and log in; check the user row has a hash, a lowercased email and an E.164 phone.
 
 ## Result
 
 Filled in at close-out.
+
+Notes so far:
+
+- 2026-12-28: the user applied the step 2 migration to the dev database (`DATABASE_URL`). The step 2 migration was replayed on the throwaway database from empty: applied cleanly, no drift from `schema.prisma`. The user then switched `THROW_AWAY_DB` to the `shoppa-user` login, which can write to `public`; tests use `public` and must not create schemas (user, 2026-12-28).
+- Steps 5 to 7 (2026-12-28), differences from the plan:
+  - Refresh tokens are random strings, not JWTs, so `JWT_REFRESH_SECRET` was dropped. Refresh deletes and reads the old token in one statement instead of a transaction: an interactive transaction timed out on a cold Neon database during a live check.
+  - `TokenService` came in with register (step 6), since register signs the user in. Steps 6 and 7 share `auth.service.ts`, `auth.controller.ts` and `auth.module.ts`, so they are one commit.
+  - The access-token guard is global: every route needs `Authorization: Bearer` unless marked `@Public()` (health, code, register, login, refresh).
+  - Unit tests get fixed config from `test/setup-env.ts`, never the developer's `.env`. The HTTP tests use an in-memory database stand-in (`test/support/fake-prisma.ts`) and a mocked Cloudinary.
+  - Live run on the throwaway database: sign-up, taken number and email, wrong password, log in, `/users/me`, refresh, reuse of an old refresh token, log out all answered as planned; the stored row had a lowercased email, E.164 phone and argon2id hash. Tables dropped afterwards.
+  - During an earlier boot check, one refresh request reached the dev database (`DATABASE_URL`) and timed out before any query ran; nothing was read or written. Live checks now run only against the throwaway database.
