@@ -23,6 +23,7 @@ Use these names in code, routes and copy so both repos say the same thing.
 - Config: `@nestjs/config`, global, reads `.env`.
 - `GET /health` returns `{ "status": "ok" }`.
 - Auth: phone + password, JWT access tokens and rotating refresh tokens (see Auth). Plan: `prompts/01-auth.md`.
+- Realtime: socket.io (`@nestjs/websockets`, `@nestjs/platform-socket.io`) on the API's own port at `/socket.io`, for chat only (see Chat). Plan: `prompts/05-messaging.md`.
 - Push notifications are not built: remote push needs an Expo development build, which the app doesn't have yet (Expo Go only). Don't add sending code until a plan asks for it.
 
 ## Commands
@@ -83,9 +84,10 @@ src/
   health/              # GET /health
   auth/                # sign-up, log in, tokens, guard, @Public, @CurrentUser
   users/               # GET /users/me, user response mapping
-  uploads/             # Cloudinary, file checks, POST /uploads/item-images
+  uploads/             # Cloudinary, photo file checks (image-file.pipe.ts), POST /uploads/item-images and /message-image
   posts/               # POST /posts, GET /me/posts(/:id), money and instalment rules
   offers/              # POST /posts/:postId/offers, GET /me/posts/:postId/offers
+  conversations/       # chats and messages under /me/conversations, chat events, socket gateway
   <feature>/
     <feature>.module.ts
     <feature>.controller.ts
@@ -149,7 +151,19 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - One nested write saves the offer, its `Conversation` (one per offer: `offerId` unique, plus `postId`, `buyerId`, `shopperId`) and the message as the conversation's first `Message` from the shopper. All or nothing.
 - `OfferStatus` is `PENDING` only; `ACCEPTED`/`DECLINED` come with accepting offers.
 - `GET /me/posts/:postId/offers?page=&limit=`: the post owner's paged list, newest first, each `{ id, priceAmount, currency, status, createdAt, conversationId, shopper: { id, name, avatarUrl } }`. Anyone else gets the same 404 as `GET /me/posts/:id`.
-- Not built yet: reading or sending messages, accepting or withdrawing offers, push notifications, a shopper's list of posts or of their own offers.
+- Not built yet: accepting or withdrawing offers, push notifications, a shopper's list of posts or of their own offers.
+
+## Chat
+
+- One chat per offer, between the post's buyer and the shopper who offered. Only those two can see it: every chat route checks `inChat(userId)` (`buyerId` or `shopperId`), and anyone else, a missing chat or a bad id gets the same 404 "Conversation not found.".
+- `GET /me/conversations?page=&limit=`: the caller's chats, 20 a page, by `lastMessageAt desc, id desc`. Each row: `post { id, category }`, `other` (short name), `role` (`BUYER`/`SHOPPER`), `lastMessage { id, body, imageCount, mine, createdAt }`, `unreadCount`, `lastMessageAt`. `GET /me/conversations/unread` → `{ conversations }` (chats with anything unread). `GET /me/conversations/:id` → `{ conversation: { id, role, other, offer, post } }`, the post in the `GET /me/posts/:id` shape.
+- Messages: `GET /me/conversations/:id/messages` (30 a page by default, newest first), `POST /me/conversations/:id/messages` `{ clientId, body?, images? }`, `POST /me/conversations/:id/read`. Responses map through `toMessageResponse`, with `mine` set for the viewer.
+- A message is trimmed text (up to 1,000 characters), up to 4 photos, or both, never neither. Photos upload first through `POST /uploads/message-image` (5 MB, PNG/JPEG, fitted within 1280 px, uncropped, in `shoppa/messages`), which returns `{ url, width, height }`; a message only takes links `CloudinaryService.isOwnMessageImage` accepts.
+- `clientId` (a UUID the app makes per send) is unique per sender. A repeat returns the first message with 200 and no event; one used in another chat is 409 "Send the message again.". Saving a message and moving `Conversation.lastMessageAt` happen in one transaction.
+- Read state is `Message.readAt`. Marking read sets it, with one time, on the other person's unread messages only (`unreadFor(userId)`: sender not the caller, `readAt` empty).
+- 30 messages a minute per user. Item and chat photo uploads share one 20-a-minute limit per user (`PHOTO_UPLOAD_LIMIT`, a fixed throttler key).
+- Realtime only pushes: sends and reads always go through REST. Services call `ChatEventsService` (no socket code), which `ChatGateway` plugs into at start-up. Events go to each person's room `user:<id>`, so all their devices get them: `message:new` `{ conversationId, message }` and `messages:read` `{ conversationId, readerId, readAt }`.
+- The socket connects with `auth: { token: <access token> }`, checked before the connection is accepted (`connect_error` "unauthorized"). At the token's expiry the server emits `session:expired` and disconnects; the app refreshes and reconnects. The socket accepts nothing from the app.
 
 ## Testing
 
@@ -160,6 +174,7 @@ Create code with the CLI so files are named and registered consistently: `npx ne
   - Create a post (item photo upload, post with and without photos, each payment type, bad fields, a photo link from elsewhere, signed out). `test/posts.e2e-spec.ts`.
   - Listing and viewing your own posts has unit and HTTP tests only (`src/posts/my-posts.*.spec.ts`), by the user's choice.
   - Offers (a shopper signs up with `EARN` and offers; offer, conversation and first message in Postgres; the buyer's paged list with short names; own post, repeat, completed post; only the owner can list). `test/offers.e2e-spec.ts`.
+  - Chat has unit and HTTP tests only, by the user's choice (`src/conversations/*.spec.ts`). The socket is tested with a real `socket.io-client` against the app on a random port (`chat.gateway.spec.ts`).
 - New tables go into `OWNED_TABLES`/`OWNED_TYPES` (`test/e2e-support/throwaway-db.ts`) and `emptyTables` (`e2e-app.ts`) in the same commit as their migration's tests.
 - Never run tests, scripts or manual checks against `DATABASE_URL`: it is the user's dev database.
 - Add or update tests for every behaviour change. Never mark a check passed without running it.

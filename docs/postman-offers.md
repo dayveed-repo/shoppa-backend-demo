@@ -1,16 +1,18 @@
 # Making an offer from Postman
 
-Shoppers don't have screens in the app yet, so offers are made through the API.
-This guide walks through it in Postman: log in as a buyer to find a post, log in
-as a shopper, make the offer, then check it as the buyer. The offer then shows
-on the post in the app (My posts → the post → Offers).
+Shoppers don't have screens in the app yet, so offers are made, and the
+shopper's side of the chat is run, through the API. This guide walks through it
+in Postman: log in as a buyer to find a post, log in as a shopper, make the
+offer, then chat with the buyer as the shopper. The offer shows on the post in
+the app (My posts → the post → Offers), and the chat in the app's Messages tab.
 
 ## Before you start
 
 - **Backend running:** `npm run start:dev`. It listens on `PORT` from `.env` (3000 by default).
 - **Database up to date:** the offers tables come from the migration
-  `20261228190000_add_offers_and_conversations`. Until it's applied to the
-  database in `DATABASE_URL`, making an offer fails with a 500.
+  `20261228190000_add_offers_and_conversations`, and chat's read times and
+  photos from `20261228210000_add_message_read_and_photos`. Until both are
+  applied to the database in `DATABASE_URL`, offers and chat fail with a 500.
 - **A buyer with a post:** sign up in the app and post a list.
 - **A shopper account:** the three sample shoppers already in the dev database:
 
@@ -32,12 +34,13 @@ on the post in the app (My posts → the post → Offers).
 Create an **environment** (top right → Environments → +) called `Shoppa local`
 with these variables, and select it:
 
-| Variable       | Initial value           |
-| -------------- | ----------------------- |
-| `baseUrl`      | `http://localhost:3000` |
-| `buyerToken`   | _(leave empty)_         |
-| `shopperToken` | _(leave empty)_         |
-| `postId`       | _(leave empty)_         |
+| Variable         | Initial value           |
+| ---------------- | ----------------------- |
+| `baseUrl`        | `http://localhost:3000` |
+| `buyerToken`     | _(leave empty)_         |
+| `shopperToken`   | _(leave empty)_         |
+| `postId`         | _(leave empty)_         |
+| `conversationId` | _(leave empty)_         |
 
 Every request below sends JSON: in **Body**, choose **raw** and **JSON**.
 Signed-in requests need a header: in **Authorization**, choose **Bearer Token**
@@ -159,14 +162,19 @@ The answer's `user.goal` is `EARN`.
 }
 ```
 
-The offer, its conversation and the first message are saved together.
+The offer, its conversation and the first message are saved together. To chat
+next (step 7), save the chat's id with a Post-response script:
+
+```js
+pm.environment.set('conversationId', pm.response.json().offer.conversationId);
+```
 
 **When it's refused**
 
 | Status | Message                                                               | Why                                                  |
 | ------ | --------------------------------------------------------------------- | ---------------------------------------------------- |
 | 400    | e.g. "Enter a price of at least ₦1.", "Write a message to the buyer." | A field is wrong; `fields` names it.                 |
-| 401    |                                                                       | No token, or it expired (see step 7).                |
+| 401    |                                                                       | No token, or it expired (see step 6).                |
 | 403    | "You can't make an offer on your own post."                           | Logged in as the post's buyer.                       |
 | 404    | "Post not found."                                                     | Wrong `postId`.                                      |
 | 409    | "You've already made an offer on this post."                          | One offer per shopper per post. Use another shopper. |
@@ -188,6 +196,155 @@ Access tokens last 1 hour. A **401** on a signed-in request means log in again
 
 The answer has a new `accessToken` and `refreshToken`; the old refresh token
 stops working. Log in allows 5 tries a minute.
+
+## 7. Chatting as the shopper
+
+These are the same routes the app uses for chat. Stay logged in as the shopper
+(Bearer `{{shopperToken}}` on every request). Have the buyer open the chat in
+the app (My posts → the post → the message bubble on your offer, or the
+Messages tab) to watch your messages arrive live.
+
+### Find the chat
+
+If you saved `conversationId` in step 5, skip this. Otherwise:
+
+**GET** `{{baseUrl}}/me/conversations`
+
+```json
+{
+  "conversations": [
+    {
+      "id": "c71b…",
+      "post": { "id": "3f1c…", "category": "Grocery (food stuffs)" },
+      "other": { "id": "…", "name": "Ada O.", "avatarUrl": null },
+      "role": "SHOPPER",
+      "lastMessage": {
+        "id": "…",
+        "body": "I can get all of these from Mile 12 today.",
+        "imageCount": 0,
+        "mine": true,
+        "createdAt": "2026-12-28T15:02:00.000Z"
+      },
+      "unreadCount": 0,
+      "lastMessageAt": "2026-12-28T15:02:00.000Z"
+    }
+  ],
+  "page": 1,
+  "limit": 20,
+  "total": 1,
+  "totalPages": 1
+}
+```
+
+Chats with the newest message come first. `unreadCount` is how many of the
+buyer's messages you haven't read. Save the first chat's id:
+
+```js
+pm.environment.set('conversationId', pm.response.json().conversations[0].id);
+```
+
+**GET** `{{baseUrl}}/me/conversations/{{conversationId}}` gives the chat's
+header: the buyer, your offer and the post in full.
+
+### Read the messages
+
+**GET** `{{baseUrl}}/me/conversations/{{conversationId}}/messages`
+
+```json
+{
+  "messages": [
+    {
+      "id": "…",
+      "clientId": null,
+      "senderId": "…",
+      "mine": true,
+      "body": "I can get all of these from Mile 12 today.",
+      "images": [],
+      "createdAt": "2026-12-28T15:02:00.000Z",
+      "readAt": null
+    }
+  ],
+  "page": 1,
+  "limit": 30,
+  "total": 1,
+  "totalPages": 1
+}
+```
+
+Newest first, 30 a page (`?page=2` for older ones). `readAt` is when the other
+person read the message; it's `null` until then.
+
+### Add a photo (optional)
+
+**POST** `{{baseUrl}}/uploads/message-image`, Body → **form-data**, key
+`image` set to **File**, then choose a PNG or JPEG (up to 5 MB).
+
+```json
+{
+  "url": "https://res.cloudinary.com/…/shoppa/messages/….jpg",
+  "width": 1280,
+  "height": 960
+}
+```
+
+Keep the whole answer: it goes into the message's `images` as is. Photos are
+shrunk to fit 1280 px, never cropped.
+
+### Send a message
+
+**POST** `{{baseUrl}}/me/conversations/{{conversationId}}/messages`
+
+```json
+{
+  "clientId": "{{$guid}}",
+  "body": "I found the brand you wanted. Is this the one?",
+  "images": [
+    {
+      "url": "https://res.cloudinary.com/…/shoppa/messages/….jpg",
+      "width": 1280,
+      "height": 960
+    }
+  ]
+}
+```
+
+- `clientId` is a new UUID for each message. Postman's `{{$guid}}` makes one per
+  request. Sending the same `clientId` again returns the first message with
+  **200** instead of posting it twice (that's how the app retries safely).
+- `body` is up to 1,000 characters; `images` up to 4. Either can be left out,
+  not both.
+
+**201** answer: `{ "message": { … } }` in the shape above, with `mine: true`.
+The buyer's app gets it straight away if the app is open, and the chat moves to
+the top of their Messages tab.
+
+### Mark the buyer's messages read
+
+**POST** `{{baseUrl}}/me/conversations/{{conversationId}}/read` (no body)
+
+```json
+{ "read": 2, "readAt": "2026-12-28T15:10:00.000Z" }
+```
+
+Every unread message from the buyer is now read, and the ticks under them turn
+purple in the buyer's app. With nothing unread the answer is
+`{ "read": 0, "readAt": null }`.
+
+### When it's refused
+
+| Status | Message                                         | Why                                                            |
+| ------ | ----------------------------------------------- | -------------------------------------------------------------- |
+| 400    | "Write a message or add a photo."               | No `body` and no `images` (spaces alone don't count).          |
+| 400    | "Your message can be at most 1,000 characters." | `body` is too long.                                            |
+| 400    | "Add up to 4 photos."                           | More than 4 `images`.                                          |
+| 400    | "Upload the photo again."                       | A photo link not from `/uploads/message-image`, or a bad size. |
+| 400    | "Send the message again."                       | `clientId` isn't a UUID.                                       |
+| 400    | "Choose a PNG or JPEG image."                   | The upload isn't a PNG or JPEG (by its contents).              |
+| 401    |                                                 | No token, or it expired (see step 6).                          |
+| 404    | "Conversation not found."                       | Wrong id, or you're not the buyer or shopper in the chat.      |
+| 409    | "Send the message again."                       | That `clientId` was already used in another chat.              |
+| 413    |                                                 | The photo is over 5 MB.                                        |
+| 429    |                                                 | More than 30 messages, or 20 photos, in a minute.              |
 
 ## Making a new shopper
 

@@ -1,6 +1,6 @@
 # 05. Realtime messaging between buyer and shopper
 
-Status: approved
+Status: done
 Branch: feature/messaging
 Date: 2026-12-28
 
@@ -119,4 +119,39 @@ Each step is one commit. Stop after each and wait for the user to commit.
 
 ## Result
 
-Filled in at close-out.
+Built 2026-12-28 and 2026-12-29 on `feature/messaging`.
+
+**Commits**
+1. `feat(db): add message read time, photos and chat order`: `messages.read_at`, `messages.client_id` (unique per sender), optional `body`, `message_images`, `conversations.last_message_at` with its backfill; migration `20261228210000_add_message_read_and_photos`. Replayed and the backfill checked on `THROW_AWAY_DB` only; not applied to `DATABASE_URL`. Offers now date the chat with its first message.
+2. `feat(uploads): upload message photos`: `POST /uploads/message-image`. Item and chat photos share one 20-a-minute limit per user (`PHOTO_UPLOAD_LIMIT`). All photo pipes and their tests now live in `src/uploads/image-file.pipe(.spec).ts` (user's request).
+3. `feat(chat): list my chats and open one`: `src/conversations/`, list, unread count, one chat with its post.
+4. `feat(chat): send, list and read messages`: message routes, `clientId` repeats, `ChatEventsService` (no socket code, so the routes work without the gateway).
+5. `feat(chat): push messages and reads over socket.io`: `ChatGateway`, `TokenService.readAccess`, `TokenService` exported from `AuthModule`. The slow log-in rate-limit test got a 15-second limit after timing out once under full-suite load.
+6. `docs(chat): record chat rules`: AGENTS.md Chat section, this Result, "Chatting as the shopper" in `docs/postman-offers.md` (and its wrong "see step 7" fixed to step 6).
+
+**Changed from the plan**
+- Token expiry: socket.io can't send a custom close reason, so the server emits `session:expired` and then disconnects (the client sees `io server disconnect`). Both plans were updated.
+- `POST /me/conversations/:id/read` with nothing unread returns `{ read: 0, readAt: null }` and sends no event.
+- A `clientId` already used in another chat is 409 "Send the message again." (the plan didn't cover it).
+
+**Routes as built**
+- `POST /uploads/message-image` → 201 `{ url, width, height }`.
+- `GET /me/conversations?page=&limit=` → `{ conversations: [{ id, post { id, category }, other { id, name, avatarUrl }, role, lastMessage { id, body, imageCount, mine, createdAt } | null, unreadCount, lastMessageAt }], page, limit, total, totalPages }`.
+- `GET /me/conversations/unread` → `{ conversations }`.
+- `GET /me/conversations/:id` → `{ conversation: { id, role, other, offer { id, priceAmount, currency, status }, post } }`.
+- `GET /me/conversations/:id/messages?page=&limit=` (30 default, 50 max) → `{ messages: [{ id, clientId, senderId, mine, body, images [{ url, width, height }], createdAt, readAt }], page, limit, total, totalPages }`.
+- `POST /me/conversations/:id/messages` `{ clientId, body?, images? }` → 201 `{ message }`, 200 for a repeated `clientId`.
+- `POST /me/conversations/:id/read` → 200 `{ read, readAt }`.
+- Socket `/socket.io`, `auth: { token }`: `message:new`, `messages:read`, `session:expired`; refused with `connect_error` "unauthorized".
+- Messages: "Write a message or add a photo.", "Your message can be at most 1,000 characters.", "Add up to 4 photos.", "Upload the photo again.", "Send the message again.", "Conversation not found.".
+
+**Checks at close**
+- Lint, Prettier, build: pass.
+- Unit tests: 323 of 323 (76 new across steps 1 to 5), including the socket with a real `socket.io-client`.
+- End-to-end on the throwaway database: 17 of 17 (none new, by the user's choice); database empty afterwards.
+
+**Later**
+- Push notifications for new messages (needs an Expo development build).
+- Blocking a chat (Figma "…" menu), cancelled offers, payments from the chat.
+- Editing or deleting messages, typing and online indicators.
+- Cleaning up chat photos uploaded but never sent.
