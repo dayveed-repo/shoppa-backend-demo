@@ -8,7 +8,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { uniqueFields } from '../common/prisma-exception.filter.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { UploadedImage } from '../uploads/avatar-file.pipe.js';
+import type { UploadedImage } from '../uploads/image-file.pipe.js';
 import { CloudinaryService } from '../uploads/cloudinary.service.js';
 import { toUserResponse } from '../users/user.response.js';
 import type {

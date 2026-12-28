@@ -15,7 +15,7 @@ import {
 } from './cloudinary.service.js';
 
 /**
- * POST /uploads/item-images over HTTP with the real guards, pipes and rate
+ * POST /uploads/item-images and /uploads/message-image over HTTP with the real guards, pipes and rate
  * limit; Cloudinary is mocked.
  */
 const FIXTURES = new URL('../../test/fixtures/', import.meta.url);
@@ -23,19 +23,26 @@ const fixture = (name: string) =>
   new URL(name, FIXTURES).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const ITEM_URL =
   'https://res.cloudinary.com/demo/image/upload/v1/shoppa/items/a.jpg';
+const MESSAGE_PHOTO = {
+  url: 'https://res.cloudinary.com/demo/image/upload/v1/shoppa/messages/a.jpg',
+  width: 1280,
+  height: 960,
+};
 
 describe('Upload routes (HTTP)', () => {
   let app: INestApplication<App>;
   let tokens: TokenService;
   const uploadItemImage = vi.fn();
+  const uploadMessageImage = vi.fn();
 
   beforeEach(async () => {
     uploadItemImage.mockReset().mockResolvedValue(ITEM_URL);
+    uploadMessageImage.mockReset().mockResolvedValue(MESSAGE_PHOTO);
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(createFakePrisma())
       .overrideProvider(CloudinaryService)
-      .useValue({ uploadItemImage })
+      .useValue({ uploadItemImage, uploadMessageImage })
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
@@ -110,5 +117,48 @@ describe('Upload routes (HTTP)', () => {
     for (let i = 0; i < 20; i++) await uploadAs(first).expect(201);
     await withoutFile(first).expect(429);
     await uploadAs(await bearer('user-2')).expect(201);
+  });
+
+  describe('message photos', () => {
+    const sendPhoto = (auth: string, file = 'avatar.png') =>
+      request(app.getHttpServer())
+        .post('/uploads/message-image')
+        .set('Authorization', auth)
+        .attach('image', fixture(file));
+
+    it('uploads a photo and returns its link and size', async () => {
+      const res = await sendPhoto(await bearer('user-1')).expect(201);
+      expect(res.body).toEqual(MESSAGE_PHOTO);
+      expect(uploadMessageImage).toHaveBeenCalledWith(expect.any(Buffer));
+    });
+
+    it('needs a signed-in user', async () => {
+      await request(app.getHttpServer())
+        .post('/uploads/message-image')
+        .field('note', 'no file')
+        .expect(401);
+      expect(uploadMessageImage).not.toHaveBeenCalled();
+    });
+
+    it('refuses a GIF with the field message', async () => {
+      const res = await sendPhoto(
+        await bearer('user-1'),
+        'not-an-image.gif',
+      ).expect(400);
+      expect(res.body.fields).toEqual({ image: 'Choose a PNG or JPEG image.' });
+      expect(uploadMessageImage).not.toHaveBeenCalled();
+    });
+
+    it('shares the 20-a-minute limit with item photos', async () => {
+      const auth = await bearer('user-1');
+      for (let i = 0; i < 10; i++) await uploadAs(auth).expect(201);
+      for (let i = 0; i < 10; i++) await sendPhoto(auth).expect(201);
+      await request(app.getHttpServer())
+        .post('/uploads/message-image')
+        .set('Authorization', auth)
+        .field('note', 'no file')
+        .expect(429);
+      await withoutFile(auth).expect(429);
+    });
   });
 });

@@ -10,7 +10,7 @@ import {
   type FakePrisma,
 } from '../../test/support/fake-prisma.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
-import type { UploadedImage } from '../uploads/avatar-file.pipe.js';
+import type { UploadedImage } from '../uploads/image-file.pipe.js';
 import type { CloudinaryService } from '../uploads/cloudinary.service.js';
 import type { RegisterBody } from './auth.schemas.js';
 import {

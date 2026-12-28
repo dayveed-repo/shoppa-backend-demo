@@ -130,3 +130,55 @@ describe('CloudinaryService.isOwnItemImage', () => {
     expect(service.isOwnItemImage(url)).toBe(false);
   });
 });
+
+describe('CloudinaryService.uploadMessageImage', () => {
+  beforeEach(() => uploadStream.mockReset());
+
+  it('shrinks the photo to fit 1280 px in the messages folder, uncropped, and returns its link and size', async () => {
+    const url =
+      'https://res.cloudinary.com/demo-cloud/image/upload/v1/shoppa/messages/a.jpg';
+    const end = cloudinaryAnswers(undefined, {
+      secure_url: url,
+      width: 1280,
+      height: 960,
+    });
+    const bytes = Buffer.from('chat');
+
+    await expect(service.uploadMessageImage(bytes)).resolves.toEqual({
+      url,
+      width: 1280,
+      height: 960,
+    });
+    expect(end).toHaveBeenCalledWith(bytes);
+    expect(uploadStream.mock.calls[0][0]).toMatchObject({
+      folder: 'shoppa/messages',
+      allowed_formats: ['png', 'jpg', 'jpeg'],
+      transformation: [{ width: 1280, height: 1280, crop: 'limit' }],
+    });
+  });
+
+  it('answers 503 with the same plain message when Cloudinary fails', async () => {
+    cloudinaryAnswers({ message: 'Invalid api_key' });
+    await expect(service.uploadMessageImage(Buffer.from('x'))).rejects.toThrow(
+      new ServiceUnavailableException(UPLOAD_FAILED_MESSAGE),
+    );
+  });
+});
+
+describe('CloudinaryService.isOwnMessageImage', () => {
+  it('accepts our chat photo', () => {
+    expect(
+      service.isOwnMessageImage(
+        'https://res.cloudinary.com/demo-cloud/image/upload/v1/shoppa/messages/a.jpg',
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1/shoppa/items/a.jpg',
+    'https://res.cloudinary.com/other-cloud/image/upload/v1/shoppa/messages/a.jpg',
+    'https://example.com/shoppa/messages/a.jpg',
+  ])('refuses %s', (url) => {
+    expect(service.isOwnMessageImage(url)).toBe(false);
+  });
+});

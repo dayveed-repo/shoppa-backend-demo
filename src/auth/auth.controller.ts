@@ -10,10 +10,10 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import {
-  AVATAR_UPLOAD_OPTIONS,
   createAvatarFilePipe,
+  IMAGE_UPLOAD_OPTIONS,
   type UploadedImage,
-} from '../uploads/avatar-file.pipe.js';
+} from '../uploads/image-file.pipe.js';
 import {
   loginSchema,
   refreshTokenSchema,
@@ -67,7 +67,7 @@ export class AuthController {
   /** Multipart: text fields plus an optional `avatar` file (PNG or JPEG, 5 MB). */
   @Public()
   @Post('register')
-  @UseInterceptors(FileInterceptor('avatar', AVATAR_UPLOAD_OPTIONS))
+  @UseInterceptors(FileInterceptor('avatar', IMAGE_UPLOAD_OPTIONS))
   register(
     @Body({ schema: registerSchema }) body: RegisterBody,
     @UploadedFile(createAvatarFilePipe()) avatar?: UploadedImage,
