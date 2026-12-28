@@ -58,6 +58,8 @@ model RefreshToken {
 
 enum PostStatus {
   OPEN
+  /// Set by a later feature (prompts/03-my-posts.md); nothing sets it yet.
+  COMPLETED
 
   @@map("post_status")
 }
