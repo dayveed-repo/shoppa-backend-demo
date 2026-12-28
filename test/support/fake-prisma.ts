@@ -215,7 +215,7 @@ export function createFakePrisma() {
         data,
       }: {
         data: Omit<UserRow, 'id' | 'createdAt' | 'updatedAt' | 'goal'> & {
-          goal?: 'BUY';
+          goal?: 'BUY' | 'EARN';
         };
       }) => {
         for (const field of ['phone', 'email'] as const) {

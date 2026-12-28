@@ -40,9 +40,12 @@ export const registerSchema = z.object({
   lastName: lastNameSchema,
   email: emailSchema,
   password: passwordSchema,
-  /** Locked to BUY until the shopper path exists. */
+  /**
+   * BUY (the app's only choice for now) or EARN, used to make shopper accounts
+   * through the API until the app has a shopper sign-up.
+   */
   goal: z
-    .enum(['BUY'], { error: 'Only "Buy stuff" is available for now.' })
+    .enum(['BUY', 'EARN'], { error: 'Choose a goal of BUY or EARN.' })
     .default('BUY'),
 });
 export type RegisterBody = z.infer<typeof registerSchema>;

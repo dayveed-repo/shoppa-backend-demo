@@ -153,13 +153,24 @@ describe('Auth routes (HTTP)', () => {
       });
     });
 
-    it('refuses a goal other than BUY', async () => {
+    it('registers a shopper when goal is EARN', async () => {
       const res = await registerWith(await signupToken())
         .field('goal', 'EARN')
+        .expect(201);
+      expect(res.body.user.goal).toBe('EARN');
+      expect(prisma.users[0].goal).toBe('EARN');
+    });
+
+    it('defaults the goal to BUY when none is sent', async () => {
+      const res = await registerWith(await signupToken()).expect(201);
+      expect(res.body.user.goal).toBe('BUY');
+    });
+
+    it('refuses a goal other than BUY or EARN', async () => {
+      const res = await registerWith(await signupToken())
+        .field('goal', 'SELL')
         .expect(400);
-      expect(res.body.fields.goal).toBe(
-        'Only "Buy stuff" is available for now.',
-      );
+      expect(res.body.fields.goal).toBe('Choose a goal of BUY or EARN.');
     });
 
     it('refuses without a valid sign-up pass (401)', async () => {
