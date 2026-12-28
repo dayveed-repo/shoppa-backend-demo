@@ -25,7 +25,7 @@ import {
 
 export const POST_NOT_FOUND = 'Post not found.';
 
-const CHILDREN = {
+export const POST_CHILDREN = {
   items: { orderBy: { position: 'asc' } },
   instalments: { orderBy: { position: 'asc' } },
 } as const;
@@ -66,7 +66,7 @@ export class PostsService {
             create: planInstalments(body.paymentType, budgetAmount),
           },
         },
-        include: CHILDREN,
+        include: POST_CHILDREN,
       });
       return toPostResponse(post);
     } catch (error) {
@@ -124,7 +124,7 @@ export class PostsService {
     if (!UUID.test(id)) throw new NotFoundException(POST_NOT_FOUND);
     const post = await this.prisma.post.findFirst({
       where: { id, buyerId },
-      include: CHILDREN,
+      include: POST_CHILDREN,
     });
     if (!post) throw new NotFoundException(POST_NOT_FOUND);
     return toPostResponse(post);

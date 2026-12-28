@@ -4,6 +4,7 @@ import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AccessTokenGuard } from './auth/access-token.guard.js';
 import { AuthModule } from './auth/auth.module.js';
+import { ConversationsModule } from './conversations/conversations.module.js';
 import { createValidationPipe } from './common/validation.pipe.js';
 import { PrismaExceptionFilter } from './common/prisma-exception.filter.js';
 import { UserThrottlerGuard } from './common/user-throttler.guard.js';
@@ -28,6 +29,7 @@ import { UsersModule } from './users/users.module.js';
     UploadsModule,
     PostsModule,
     OffersModule,
+    ConversationsModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },

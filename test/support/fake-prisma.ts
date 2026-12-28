@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../src/generated/prisma/client.js';
 
 /**
- * An in-memory stand-in for the parts of PrismaService the auth, post and offer code use.
+ * An in-memory stand-in for the parts of PrismaService the auth, post, offer
+ * and chat code use.
  * Enforces the same unique fields (phone, email, tokenHash) and throws
  * Prisma's real P2002 error, so clash handling is tested for real.
  * The database itself is covered by the end-to-end tests (step 8).
@@ -95,6 +96,16 @@ interface MessageRow {
   createdAt: Date;
 }
 
+interface MessageImageRow {
+  id: string;
+  messageId: string;
+  url: string;
+  width: number;
+  height: number;
+  position: number;
+  createdAt: Date;
+}
+
 interface OfferCreateData {
   postId: string;
   shopperId: string;
@@ -139,11 +150,24 @@ const withChildren = (row: PostRow) => {
   return copy;
 };
 
+/** A field test: a plain value means equals; `{ not }` and `{ in }` like Prisma's. */
+const fieldMatches = (actual: unknown, wanted: unknown): boolean => {
+  if (wanted instanceof Date) {
+    return actual instanceof Date && actual.getTime() === wanted.getTime();
+  }
+  if (wanted !== null && typeof wanted === 'object') {
+    const op = wanted as { not?: unknown; in?: unknown[] };
+    if ('not' in op) return actual !== op.not;
+    if ('in' in op) return op.in!.includes(actual);
+  }
+  return actual === wanted;
+};
+
 const matches = (row: object, where: Where): boolean =>
   Object.entries(where).every(([key, value]) =>
     key === 'OR'
       ? (value as Where[]).some((w) => matches(row, w))
-      : (row as Record<string, unknown>)[key] === value,
+      : fieldMatches((row as Record<string, unknown>)[key], value),
   );
 
 const pick = <T extends object>(row: T, select?: Record<string, boolean>) =>
@@ -171,6 +195,41 @@ export function createFakePrisma() {
   const offers: OfferRow[] = [];
   const conversations: ConversationRow[] = [];
   const messages: MessageRow[] = [];
+  const messageImages: MessageImageRow[] = [];
+
+  const person = (id: string) => {
+    const u = users.find((row) => row.id === id)!;
+    return {
+      id: u.id,
+      firstName: u.firstName,
+      lastName: u.lastName,
+      avatarUrl: u.avatarUrl,
+    };
+  };
+
+  const postBrief = (id: string) => {
+    const p = posts.find((row) => row.id === id)!;
+    return { id: p.id, category: p.category };
+  };
+
+  const imagesOf = (messageId: string) =>
+    messageImages
+      .filter((i) => i.messageId === messageId)
+      .sort((a, b) => a.position - b.position);
+
+  /** A chat filter that also understands `messages: { some: {...} }`. */
+  const chatMatches =
+    (where: Where) =>
+    (c: ConversationRow): boolean => {
+      const { messages: some, ...rest } = where as Where & {
+        messages?: { some: Where };
+      };
+      if (!matches(c, rest)) return false;
+      if (!some) return true;
+      return messages.some(
+        (m) => m.conversationId === c.id && matches(m, some.some),
+      );
+    };
 
   const conversationOf = (offerId: string) => {
     const row = conversations.find((c) => c.offerId === offerId);
@@ -184,6 +243,7 @@ export function createFakePrisma() {
     offers,
     conversations,
     messages,
+    messageImages,
     /** Array form only: runs the queries and returns their results in order. */
     $transaction: async <T extends readonly unknown[]>(queries: T) =>
       Promise.all(queries) as Promise<{
@@ -352,6 +412,79 @@ export function createFakePrisma() {
           createdAt: chat.messages.create.createdAt ?? now,
         });
         return { ...offer, conversation: { id: conversation.id } };
+      },
+    },
+    /**
+     * Chats as the chat service asks for them: the user's side filter
+     * (`OR` of buyer and shopper, plus `messages.some`), the list's shape with
+     * its last message and unread count, and one chat with offer and post.
+     */
+    conversation: {
+      count: async ({ where }: { where: Where }) =>
+        conversations.filter(chatMatches(where)).length,
+      findMany: async ({
+        where,
+        orderBy,
+        skip = 0,
+        take,
+        select,
+      }: {
+        where: Where;
+        orderBy: Order[];
+        skip?: number;
+        take?: number;
+        select: {
+          _count: { select: { messages: { where: Where } } };
+        };
+      }) =>
+        conversations
+          .filter(chatMatches(where))
+          .sort(byOrder<ConversationRow>(orderBy))
+          .slice(skip, take === undefined ? undefined : skip + take)
+          .map((c) => {
+            const inChat = messages
+              .filter((m) => m.conversationId === c.id)
+              .sort(
+                byOrder<MessageRow>([{ createdAt: 'desc' }, { id: 'desc' }]),
+              );
+            const unreadWhere = select._count.select.messages.where;
+            return {
+              id: c.id,
+              buyerId: c.buyerId,
+              lastMessageAt: c.lastMessageAt,
+              post: postBrief(c.postId),
+              buyer: person(c.buyerId),
+              shopper: person(c.shopperId),
+              messages: inChat.slice(0, 1).map((m) => ({
+                id: m.id,
+                senderId: m.senderId,
+                body: m.body,
+                createdAt: m.createdAt,
+                _count: { images: imagesOf(m.id).length },
+              })),
+              _count: {
+                messages: inChat.filter((m) => matches(m, unreadWhere)).length,
+              },
+            };
+          }),
+      findFirst: async ({ where }: { where: Where; select?: unknown }) => {
+        const c = conversations.find(chatMatches(where));
+        if (!c) return null;
+        const offer = offers.find((o) => o.id === c.offerId)!;
+        return {
+          id: c.id,
+          buyerId: c.buyerId,
+          shopperId: c.shopperId,
+          buyer: person(c.buyerId),
+          shopper: person(c.shopperId),
+          offer: {
+            id: offer.id,
+            priceAmount: offer.priceAmount,
+            currency: offer.currency,
+            status: offer.status,
+          },
+          post: withChildren(posts.find((p) => p.id === c.postId)!),
+        };
       },
     },
     user: {
