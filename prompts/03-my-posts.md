@@ -1,6 +1,6 @@
 # 03. My posts: list and details
 
-Status: approved
+Status: done
 Branch: feature/my-posts
 Date: 2026-12-28
 
@@ -97,4 +97,17 @@ Each step is one commit. Stop after each and wait for the user to commit.
 
 ## Result
 
-Filled in at close-out.
+Closed 2026-12-28 on `feature/my-posts`.
+
+1. **Completed status** (commit `24f6290`): `COMPLETED` added to `PostStatus`; migration `20261228160000_add_completed_post_status` (`ALTER TYPE "post_status" ADD VALUE 'COMPLETED'`), written from the schema diff with no database. Replayed with every migration on the throwaway database through the e2e run; the database was empty before and after. Not applied to `DATABASE_URL`.
+2. and 3. **List and details** (one commit, `1b52f0c`, because both change the same service, controller and tests): `MyPostsController` (`/me/posts`), `PostsService.listMine` and `findMine`, `listMyPostsQuerySchema`, `PostSummary`/`toPostSummary`/`PostPage`. The fake Prisma gained `count`, `findMany` (order, skip, take, `_count`), `findFirst` and array `$transaction`.
+4. **Docs**: `AGENTS.md` rules for `/me` routes, page-number paging, the same-404 rule, the two statuses and the routes; this Result.
+
+As planned, with these details settled while building:
+
+- Bad query values answer 400 with a message per field: "Choose a status of OPEN or COMPLETED.", "Page must be 1 or more.", "Page must be a whole number.", "Limit must be 1 or more.", "Limit can be at most 50.".
+- A buyer with no posts gets `totalPages: 0`.
+
+Checks at close: 204 unit tests pass (21 new in `my-posts.service.spec.ts` and `my-posts.controller.spec.ts`); the 13 end-to-end tests pass on the throwaway database; lint, Prettier and the build pass.
+
+Left for later: offers on the details, marking a post completed, the shopper view under `/posts`, editing or deleting posts, and a `(buyerId, status, createdAt)` index if filtered lists grow slow.

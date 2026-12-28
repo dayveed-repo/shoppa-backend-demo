@@ -83,7 +83,7 @@ src/
   auth/                # sign-up, log in, tokens, guard, @Public, @CurrentUser
   users/               # GET /users/me, user response mapping
   uploads/             # Cloudinary, file checks, POST /uploads/item-images
-  posts/               # POST /posts, money and instalment rules
+  posts/               # POST /posts, GET /me/posts(/:id), money and instalment rules
   <feature>/
     <feature>.module.ts
     <feature>.controller.ts
@@ -112,6 +112,9 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - Use the Nest `Logger`, never `console.log`. Avoid `any`.
 - Money is stored and computed in integer minor units (kobo/cents), never floats. Wallet changes run in a transaction and are recorded as ledger entries, so a balance can always be explained.
 - Changing a route or response shape means updating the mobile app's API types in the same feature.
+- A user's own records live under `/me/...` (e.g. `/me/posts`), always filtered by the token's user. Plain resource paths (`/posts`, `/posts/:id`) are kept for views other users will get later, with their own response fields.
+- Lists page by number: query `page` (from 1, default 1) and `limit` (1 to 50, default 20); response `{ <items>, page, limit, total, totalPages }`. A page past the end is an empty list with the real total. Read the count and the page in one `$transaction` and order by a unique tie-breaker after the sort field (e.g. `createdAt desc, id desc`).
+- Reading one of the caller's own records: a missing record, someone else's, and a malformed id all answer the same 404, so ids can't be probed.
 
 ## Auth
 
@@ -131,6 +134,8 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - Category is free text (1 to 60 characters); the app owns the list. Note 1 to 250, address 1 to 200 (text only), 1 to 50 items with names 1 to 80, positions from 0.
 - Item photos upload first through `POST /uploads/item-images` (PNG/JPEG by contents, 5 MB, 512 × 512 in `shoppa/items`, 20 a minute per user). A post only accepts photo links that `CloudinaryService.isOwnItemImage` confirms are in our own account and folder; others get 400 under `items.<i>.imageUrl`.
 - 10 posts a minute per user. Photos uploaded for a post that is never sent stay in Cloudinary; cleaning them up is a later feature.
+- `PostStatus` is `OPEN` or `COMPLETED`. Nothing sets `COMPLETED` yet; a later feature will.
+- `GET /me/posts?status=&page=&limit=` lists the buyer's posts newest first as summaries (`toPostSummary`: no note, items or instalments, plus `itemCount`). `GET /me/posts/:id` returns `{ post }` in the same shape as `POST /posts` (`toPostResponse`), or 404 "Post not found." (`PostsService.findMine`). Both use the general 60-a-minute limit.
 
 ## Testing
 
@@ -139,6 +144,7 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - End-to-end tests live in `test/` and run the real app with Supertest against the **throwaway database** (`THROW_AWAY_DB`, in `.env` or the environment), never `DATABASE_URL`. The run applies every migration first and drops what it created at the end (`test/e2e-support/`). In it: work in `public`, never create or drop a schema, refuse to run if it holds tables this project didn't create. Write them only for the critical flows agreed with the user:
   - Sign-up (code, verify, register with and without a photo, taken phone and email) and log in (log in, `/users/me`, refresh rotation, log out). `test/auth.e2e-spec.ts`.
   - Create a post (item photo upload, post with and without photos, each payment type, bad fields, a photo link from elsewhere, signed out). `test/posts.e2e-spec.ts`.
+  - Listing and viewing your own posts has unit and HTTP tests only (`src/posts/my-posts.*.spec.ts`), by the user's choice.
 - Never run tests, scripts or manual checks against `DATABASE_URL`: it is the user's dev database.
 - Add or update tests for every behaviour change. Never mark a check passed without running it.
 
