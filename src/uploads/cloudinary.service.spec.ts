@@ -1,0 +1,86 @@
+import { ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import cloudinary from 'cloudinary';
+import {
+  CloudinaryService,
+  UPLOAD_FAILED_MESSAGE,
+  parseCloudinaryUrl,
+} from './cloudinary.service.js';
+
+vi.mock('cloudinary', () => ({
+  default: { v2: { uploader: { upload_stream: vi.fn() } } },
+}));
+
+type Callback = (
+  error?: { message: string },
+  result?: { secure_url?: string },
+) => void;
+
+const uploadStream = vi.mocked(cloudinary.v2.uploader.upload_stream);
+const service = new CloudinaryService(
+  new ConfigService({
+    CLOUDINARY_URL: 'cloudinary://key123:s%40cret@demo-cloud',
+  }),
+);
+
+/** Makes the mocked upload answer with `error` or `result` once the bytes are sent. */
+function cloudinaryAnswers(error?: { message: string }, result?: object) {
+  const end = vi.fn();
+  uploadStream.mockImplementation(((_: unknown, callback: Callback) => {
+    end.mockImplementation(() => callback(error, result));
+    return { end };
+  }) as never);
+  return end;
+}
+
+describe('parseCloudinaryUrl', () => {
+  it('splits key, secret and cloud name', () => {
+    expect(
+      parseCloudinaryUrl('cloudinary://key123:s%40cret@demo-cloud'),
+    ).toEqual({
+      cloud_name: 'demo-cloud',
+      api_key: 'key123',
+      api_secret: 's@cret',
+    });
+  });
+});
+
+describe('CloudinaryService.uploadAvatar', () => {
+  beforeEach(() => uploadStream.mockReset());
+
+  it('sends the bytes to the avatars folder, 512 × 512 around the face, and returns the https URL', async () => {
+    const end = cloudinaryAnswers(undefined, {
+      secure_url: 'https://res.cloudinary.com/demo-cloud/a.png',
+    });
+    const bytes = Buffer.from('image');
+
+    await expect(service.uploadAvatar(bytes)).resolves.toBe(
+      'https://res.cloudinary.com/demo-cloud/a.png',
+    );
+    expect(end).toHaveBeenCalledWith(bytes);
+    expect(uploadStream.mock.calls[0][0]).toMatchObject({
+      cloud_name: 'demo-cloud',
+      api_key: 'key123',
+      api_secret: 's@cret',
+      folder: 'shoppa/avatars',
+      allowed_formats: ['png', 'jpg', 'jpeg'],
+      transformation: [
+        { width: 512, height: 512, crop: 'fill', gravity: 'face' },
+      ],
+    });
+  });
+
+  it('answers 503 with a plain message when Cloudinary fails', async () => {
+    cloudinaryAnswers({ message: 'Invalid api_key' });
+    await expect(service.uploadAvatar(Buffer.from('x'))).rejects.toThrow(
+      new ServiceUnavailableException(UPLOAD_FAILED_MESSAGE),
+    );
+  });
+
+  it('answers 503 when no URL comes back', async () => {
+    cloudinaryAnswers(undefined, {});
+    await expect(service.uploadAvatar(Buffer.from('x'))).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+  });
+});
