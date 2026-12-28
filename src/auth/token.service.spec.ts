@@ -146,3 +146,20 @@ describe('TokenService.verifyAccess', () => {
     );
   });
 });
+
+describe('TokenService.readAccess', () => {
+  it('gives the user and when the token runs out', async () => {
+    const { accessToken } = await tokens.issue('user-1');
+    const { exp } = jwt.decode<{ exp: number }>(accessToken);
+    await expect(tokens.readAccess(accessToken)).resolves.toEqual({
+      userId: 'user-1',
+      expiresAt: new Date(exp * 1000),
+    });
+  });
+
+  it('refuses a bad token like verifyAccess', async () => {
+    await expect(tokens.readAccess('not-a-token')).rejects.toThrow(
+      new UnauthorizedException(SESSION_ENDED_MESSAGE),
+    );
+  });
+});

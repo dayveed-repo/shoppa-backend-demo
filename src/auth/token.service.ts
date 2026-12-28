@@ -86,13 +86,23 @@ export class TokenService {
 
   /** The user id in a valid access token, or 401. */
   async verifyAccess(accessToken: string): Promise<string> {
+    return (await this.readAccess(accessToken)).userId;
+  }
+
+  /**
+   * Checks an access token and also says when it runs out, so a socket can
+   * be closed at that moment (prompts/05-messaging.md). 401 when it's bad.
+   */
+  async readAccess(
+    accessToken: string,
+  ): Promise<{ userId: string; expiresAt: Date }> {
     try {
-      const payload = await this.jwt.verifyAsync<{ sub?: string }>(
-        accessToken,
-        { secret: this.accessSecret, audience: ACCESS_AUDIENCE },
-      );
-      if (!payload.sub) throw new Error('no subject');
-      return payload.sub;
+      const payload = await this.jwt.verifyAsync<{
+        sub?: string;
+        exp?: number;
+      }>(accessToken, { secret: this.accessSecret, audience: ACCESS_AUDIENCE });
+      if (!payload.sub || !payload.exp) throw new Error('incomplete token');
+      return { userId: payload.sub, expiresAt: new Date(payload.exp * 1000) };
     } catch {
       throw new UnauthorizedException(SESSION_ENDED_MESSAGE);
     }

@@ -209,11 +209,13 @@ describe('Auth routes (HTTP)', () => {
       expect(wrong.body.message).toBe('Phone number or password is incorrect.');
     });
 
+    // Five real password checks: slow on purpose, so it gets more than the
+    // default 5 seconds when the whole suite runs at once.
     it('allows 5 log-in attempts a minute, then answers 429', async () => {
       for (let i = 0; i < 5; i++)
         await login(undefined, 'Password2').expect(401);
       await login().expect(429);
-    });
+    }, 15_000);
 
     it('GET /users/me needs a token, and returns the user with one', async () => {
       await server().get('/users/me').expect(401);

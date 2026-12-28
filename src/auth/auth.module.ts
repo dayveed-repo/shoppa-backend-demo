@@ -20,6 +20,7 @@ import { TokenService } from './token.service.js';
     TokenService,
     AccessTokenGuard,
   ],
-  exports: [AccessTokenGuard],
+  // TokenService also checks the chat socket's token.
+  exports: [AccessTokenGuard, TokenService],
 })
 export class AuthModule {}

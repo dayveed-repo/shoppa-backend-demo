@@ -91,7 +91,7 @@ Defaults:
 
 **Socket.io** (same host and port, path `/socket.io`):
 
-- Connect with `auth: { token: "<accessToken>" }`. Refused (`connect_error` with message `unauthorized`) when missing, bad or expired. Disconnected with reason `token expired` when it runs out.
+- Connect with `auth: { token: "<accessToken>" }`. Refused (`connect_error` with message `unauthorized`) when missing, bad or expired. When the token runs out the server sends `session:expired`, then closes the socket (the client sees reason `io server disconnect`; socket.io can't carry a custom reason).
 - Events as listed in Defaults.
 
 The app picks up: every route above, both socket events, the `clientId` rule.
