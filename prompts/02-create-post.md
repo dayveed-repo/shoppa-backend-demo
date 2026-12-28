@@ -1,6 +1,6 @@
 # 02. Create a post
 
-Status: draft
+Status: approved
 Branch: feature/create-post
 Date: 2026-12-28
 
@@ -27,9 +27,10 @@ User's answers (2026-12-28):
 
 Answered one by one (2026-12-28):
 
-- **Budget:** whole naira, ₦1 to ₦10,000,000 (0 is refused). Stored as kobo in an `Int` (₦10,000,000 = 1,000,000,000 kobo, under the `Int` limit).
+- **Budget:** whole naira, ₦1 to ₦10,000,000 (0 is refused). Stored in an `Int` in the currency's smallest unit (kobo for NGN; ₦10,000,000 = 1,000,000,000, under the `Int` limit).
+- **Money field names (changed 2026-12-28):** currency-neutral, so another currency (e.g. USD in cents) can be added later without renaming: `budgetAmount` (`budget_amount`) on the post with its `currency` (`NGN` now), and `amount` on each instalment, both in the currency's smallest unit.
 - **Payment type (added 2026-12-28):** each post has a `paymentType`: `FULL` (full payment), `TWO_INSTALMENTS` or `THREE_INSTALMENTS`, for now. Stored as a Prisma enum `PaymentType`; adding a type later is a small migration.
-- **Instalments:** the API works out the split and stores one `PostInstalment` row per payment (position, amount in kobo). Uneven splits put the extra kobo on the earliest payments; the amounts always add up to the budget. `FULL` = no rows.
+- **Instalments:** the API works out the split and stores one `PostInstalment` row per payment (position, amount). Uneven splits put the extra kobo on the earliest payments; the amounts always add up to the budget. `FULL` = no rows.
 - **Item photos upload as each item is added**, through their own route, which returns the photo's link. The post then sends links, not files. Photos of abandoned posts stay in Cloudinary unused (clean-up is for later).
 - **Items:** 1 to 50 per post; names 1 to 80 characters. Photos PNG or JPEG by contents, up to 5 MB, resized to 512 × 512 in `shoppa/items`. A post only accepts photo links from our own Cloudinary `shoppa/items` folder.
 - **Category:** any text, 1 to 60 characters; no server-side list.
@@ -68,15 +69,15 @@ Answered one by one (2026-12-28):
 | `deliveryAddress` | trimmed, 1-200 chars |
 | `items` | 1-50; `name` trimmed 1-80 chars; `imageUrl` optional, must be an https link in our Cloudinary `shoppa/items` folder |
 
-Response `201`: `{ post: { id, category, note, budgetKobo, currency: "NGN", paymentType, instalments: [{ position, amountKobo }], deliveryAddress, status: "OPEN", items: [{ id, name, imageUrl, position }], createdAt } }`.
+Response `201`: `{ post: { id, category, note, budgetAmount, currency: "NGN", paymentType, instalments: [{ position, amount }], deliveryAddress, status: "OPEN", items: [{ id, name, imageUrl, position }], createdAt } }`.
 
 Errors: `400` with `message` and `fields` (as today), `401` signed out, `429` too many posts.
 
 Schema (Prisma, snake_case tables as usual):
 
-- `Post`: `id` uuid, `buyerId` → `User`, `category` String, `note` String, `budgetKobo` Int, `currency` String default `"NGN"`, `paymentType` enum `PaymentType { FULL TWO_INSTALMENTS THREE_INSTALMENTS }`, `deliveryAddress` String, `status` enum `PostStatus { OPEN }`, `createdAt`, `updatedAt`. Index on `buyerId, createdAt`.
+- `Post`: `id` uuid, `buyerId` → `User`, `category` String, `note` String, `budgetAmount` Int (smallest unit), `currency` String default `"NGN"`, `paymentType` enum `PaymentType { FULL TWO_INSTALMENTS THREE_INSTALMENTS }`, `deliveryAddress` String, `status` enum `PostStatus { OPEN }`, `createdAt`, `updatedAt`. Index on `buyerId, createdAt`.
 - `PostItem`: `id`, `postId` → `Post` (cascade delete), `name`, `imageUrl` String?, `position` Int.
-- `PostInstalment`: `id`, `postId` → `Post` (cascade delete), `position` Int, `amountKobo` Int. Unique on `postId, position`.
+- `PostInstalment`: `id`, `postId` → `Post` (cascade delete), `position` Int, `amount` Int (smallest unit of the post's currency). Unique on `postId, position`.
 
 Migration: `prisma/migrations/<timestamp>_add_posts/migration.sql`, written with `prisma migrate diff`, not applied unless you say so.
 
@@ -85,15 +86,15 @@ Migration: `prisma/migrations/<timestamp>_add_posts/migration.sql`, written with
 Each step is one commit. Stop after each and wait for the user to commit.
 
 1. Post models and migration file. Files: `prisma/schema.prisma`, `prisma/migrations/...`. Check: migration replayed on the throwaway DB, then its tables dropped. Commit: `feat(db): add posts, items and instalments`.
-2. Rules: budget (naira to kobo, limits), instalment split, the request schema (category, note, address, items, our-Cloudinary photo links). Files: `src/posts/posts.schemas.ts`, `src/posts/money.ts`, specs. Commit: `feat(posts): add post rules and instalment split`.
+2. Rules: budget (whole naira to smallest unit, limits), instalment split, the request schema (category, note, address, items, our-Cloudinary photo links). Files: `src/posts/posts.schemas.ts`, `src/posts/money.ts`, specs. Commit: `feat(posts): add post rules and instalment split`.
 3. Item photos: `CloudinaryService.uploadImage(file, folder)` shared by avatars and items, and `POST /uploads/item-images` (20 a minute per user). Files: `src/uploads/*`, specs. Commit: `feat(uploads): upload item photos`.
 4. `POST /posts`: controller, service (one transaction for post, items and instalments; buyer from the token), 10 a minute per user. Files: `src/posts/*`, `src/app.module.ts`, specs. Commit: `feat(posts): create a post`.
 5. End-to-end test: upload a photo, create posts with and without photos and instalments, validation errors, a photo link from elsewhere refused, signed out. Files: `test/posts.e2e-spec.ts`. Commit: `test(posts): add create post end-to-end test`.
-6. Docs: AGENTS.md posts rules (money in kobo, instalment rows, photo links only from our folder), plan Result. Commit: `docs(posts): record post rules`.
+6. Docs: AGENTS.md posts rules (money as whole numbers in the smallest unit with a `currency`, instalment rows, photo links only from our folder), plan Result. Commit: `docs(posts): record post rules`.
 
 ## Tests
 
-- Unit: budget limits and kobo conversion; split for 1/2/3 instalments incl. uneven amounts (sum always equals the budget); request schema (trimming, limits, item photo links); upload route (type, size, 503); service (post, items and instalments saved together, buyer from the token); controllers over HTTP (400s, 401, 413, 429).
+- Unit: budget limits and conversion to the smallest unit; split for 1/2/3 instalments incl. uneven amounts (sum always equals the budget); request schema (trimming, limits, item photo links); upload route (type, size, 503); service (post, items and instalments saved together, buyer from the token); controllers over HTTP (400s, 401, 413, 429).
 - End-to-end: on `THROW_AWAY_DB`, Cloudinary mocked.
 
 ## Verification

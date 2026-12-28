@@ -15,8 +15,15 @@ import pg from 'pg';
 const ROOT = join(import.meta.dirname, '..', '..');
 
 /** Everything the Shoppa migrations create, dropped in this order. */
-const OWNED_TABLES = ['refresh_tokens', 'users', '_prisma_migrations'];
-const OWNED_TYPES = ['user_goal'];
+const OWNED_TABLES = [
+  'post_instalments',
+  'post_items',
+  'posts',
+  'refresh_tokens',
+  'users',
+  '_prisma_migrations',
+];
+const OWNED_TYPES = ['payment_type', 'post_status', 'user_goal'];
 
 function fileEnv(): Record<string, string> {
   const path = join(ROOT, '.env');
@@ -59,6 +66,8 @@ async function withClient<T>(
   fn: (client: pg.Client) => Promise<T>,
 ): Promise<T> {
   const client = new pg.Client({ connectionString: directUrl(url) });
+  // A dropped connection then fails the query instead of crashing the run.
+  client.on('error', () => undefined);
   await client.connect();
   try {
     return await fn(client);
@@ -111,8 +120,26 @@ export async function prepareThrowawayDb(url: string): Promise<void> {
   });
 }
 
-/** After the run: drops what the migrations made and checks nothing is left. */
+const isConnectionDrop = (error: unknown) =>
+  error instanceof Error &&
+  /ECONNRESET|ETIMEDOUT|Connection terminated/i.test(
+    `${(error as { code?: string }).code ?? ''} ${error.message}`,
+  );
+
+/**
+ * After the run: drops what the migrations made and checks nothing is left.
+ * Tries once more on a fresh connection if Neon drops the first one.
+ */
 export async function cleanThrowawayDb(url: string): Promise<void> {
+  try {
+    await dropAndCheck(url);
+  } catch (error) {
+    if (!isConnectionDrop(error)) throw error;
+    await dropAndCheck(url);
+  }
+}
+
+async function dropAndCheck(url: string): Promise<void> {
   await withClient(url, async (client) => {
     await dropOwned(client);
     const left = await publicTables(client);

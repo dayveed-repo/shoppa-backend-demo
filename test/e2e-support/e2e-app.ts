@@ -27,9 +27,9 @@ export async function createE2eApp() {
   return { app, prisma: app.get(PrismaService), uploadAvatar };
 }
 
-/** Empties the auth tables between tests (refresh tokens go with their users). */
+/** Empties every table between tests (posts, items and tokens go with their users). */
 export async function emptyTables(prisma: PrismaService): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "refresh_tokens", "users" RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE "post_instalments", "post_items", "posts", "refresh_tokens", "users" RESTART IDENTITY CASCADE',
   );
 }

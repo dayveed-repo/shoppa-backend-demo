@@ -36,6 +36,7 @@ model User {
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz
   refreshTokens RefreshToken[]
+  posts         Post[]
 
   @@map("users")
 }
@@ -51,4 +52,77 @@ model RefreshToken {
 
   @@index([userId])
   @@map("refresh_tokens")
+}
+
+// ---------- Posts (prompts/02-create-post.md) ----------
+
+enum PostStatus {
+  OPEN
+
+  @@map("post_status")
+}
+
+/// How the buyer plans to pay. FULL has no instalment rows.
+enum PaymentType {
+  FULL
+  TWO_INSTALMENTS
+  THREE_INSTALMENTS
+
+  @@map("payment_type")
+}
+
+/// A buyer's shopping list, open for shoppers' offers.
+model Post {
+  id              String           @id @default(uuid()) @db.Uuid
+  buyerId         String           @map("buyer_id") @db.Uuid
+  /// Free text: the app's category list can change without a migration.
+  category        String
+  note            String
+  /// In the currency's smallest unit (kobo for NGN, cents for USD), so ₦50,000 = 5000000.
+  budgetAmount    Int              @map("budget_amount")
+  /// ISO 4217 code. Only NGN for now; amounts on the post and its instalments use it.
+  currency        String           @default("NGN")
+  paymentType     PaymentType      @map("payment_type")
+  deliveryAddress String           @map("delivery_address")
+  status          PostStatus       @default(OPEN)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+  buyer           User             @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  items           PostItem[]
+  instalments     PostInstalment[]
+
+  @@index([buyerId, createdAt])
+  @@map("posts")
+}
+
+model PostItem {
+  id        String   @id @default(uuid()) @db.Uuid
+  postId    String   @map("post_id") @db.Uuid
+  name      String
+  /// Cloudinary link in shoppa/items, or null.
+  imageUrl  String?  @map("image_url")
+  /// 0-based order on the list.
+  position  Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, position])
+  @@map("post_items")
+}
+
+/// One planned payment. Amounts add up to the post's budget.
+model PostInstalment {
+  id        String   @id @default(uuid()) @db.Uuid
+  postId    String   @map("post_id") @db.Uuid
+  /// 1-based: 1st payment, 2nd payment, ...
+  position  Int
+  /// In the post's currency, smallest unit (kobo for NGN).
+  amount    Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, position])
+  @@map("post_instalments")
 }
