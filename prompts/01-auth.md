@@ -1,6 +1,6 @@
 # 01. Authentication
 
-Status: approved
+Status: built (awaiting your commit of steps 8 and 9)
 Branch: feature/auth
 Date: 2026-12-27
 
@@ -142,4 +142,6 @@ Notes so far:
   - The access-token guard is global: every route needs `Authorization: Bearer` unless marked `@Public()` (health, code, register, login, refresh).
   - Unit tests get fixed config from `test/setup-env.ts`, never the developer's `.env`. The HTTP tests use an in-memory database stand-in (`test/support/fake-prisma.ts`) and a mocked Cloudinary.
   - Live run on the throwaway database: sign-up, taken number and email, wrong password, log in, `/users/me`, refresh, reuse of an old refresh token, log out all answered as planned; the stored row had a lowercased email, E.164 phone and argon2id hash. Tables dropped afterwards.
+  - Step 8 (2026-12-28): `npm run test:e2e` migrates the throwaway database, runs 7 tests (sign-up with and without a photo, taken phone, taken email in another case, same 401 for wrong password and unknown phone, refresh rotation, log out, cascade delete) and drops what it made. Ran twice; the database was empty before and after each run. The runner tolerates stray quotes around `THROW_AWAY_DB` (the local `.env` had an unclosed `"`). The rate limit is switched off in e2e (flows exceed 5 calls a minute); the HTTP unit tests cover it.
+  - Step 9: AGENTS.md has an Auth section, the validation choice (Zod), the e2e rules and the agreed critical flows.
   - During an earlier boot check, one refresh request reached the dev database (`DATABASE_URL`) and timed out before any query ran; nothing was read or written. Live checks now run only against the throwaway database.

@@ -22,6 +22,7 @@ Use these names in code, routes and copy so both repos say the same thing.
 - Database: PostgreSQL through Prisma ORM 7 (see Database).
 - Config: `@nestjs/config`, global, reads `.env`.
 - `GET /health` returns `{ "status": "ok" }`.
+- Auth: phone + password, JWT access tokens and rotating refresh tokens (see Auth). Plan: `prompts/01-auth.md`.
 
 ## Commands
 
@@ -35,7 +36,7 @@ Check `package.json` before running a script.
 | Lint | `npm run lint` |
 | Format | `npm run format` |
 | Unit tests | `npm run test` |
-| End-to-end tests | `npm run test:e2e` |
+| End-to-end tests | `npm run test:e2e` (needs `THROW_AWAY_DB`, see Testing) |
 | Coverage | `npm run test:cov` |
 | Regenerate Prisma client | `npm run db:generate` (also runs on install and before build) |
 | Write a migration (not applied) | `npm run db:migrate:create -- --name <name>` |
@@ -48,7 +49,7 @@ Nest 12 is likely newer than what you remember. Don't write Nest APIs from memor
 
 Nest has first-party packages for most backend needs. Check them before adding another library or writing your own: config (`@nestjs/config`), auth (`@nestjs/authentication`, `@nestjs/authorization`), OpenAPI (`@nestjs/swagger`), WebSockets for chat (`@nestjs/websockets`), rate limiting (`@nestjs/throttler`), idempotency keys for payments (`@nestjs/idempotency`), health (`@nestjs/terminus`), events (`@nestjs/event-emitter`), queues (`@nestjs/bullmq`).
 
-Validation: Zod or another Standard Schema library with `@Body({ schema })` (`StandardSchemaValidationPipe`), or class-validator through `ValidationPipe` with `whitelist: true`. Pick one in the first feature that takes input and record it here.
+Validation: **Zod** with `@Body({ schema })`, `@Query`, `@Param`. The global pipe (`src/common/validation.pipe.ts`) answers 400 with `message` (plain sentences, show the first) and `fields` (`{ field: message }`). Write messages a user can act on ("Enter your first name."). Shared field rules live in `src/common/fields.ts` and `src/common/phone.ts`: reuse them, don't redefine a phone or password rule.
 
 ## Database
 
@@ -63,7 +64,7 @@ PostgreSQL with Prisma ORM **7** (`prisma@7`, `@prisma/client@7`, `@prisma/adapt
 - Timestamps are UTC (`@db.Timestamptz`).
 - Scope by owner in the `where` clause (`{ id, buyerId: user.id }`), not after loading.
 - Wallet and payment writes run in `prisma.$transaction`, never awaiting an outside HTTP call inside one.
-- Map unique violations (`P2002`) to 409 and not-found (`P2025`) to 404 instead of checking first.
+- Map unique violations (`P2002`) to 409 and not-found (`P2025`) to 404 instead of checking first. Check first only to avoid wasted work (register checks before uploading a photo), and still map `P2002`.
 - Never return Prisma models directly: map to a response type.
 
 ## Structure
@@ -79,13 +80,19 @@ src/
   generated/prisma/    # generated Prisma client (gitignored)
   prisma/              # PrismaModule + PrismaService
   health/              # GET /health
+  auth/                # sign-up, log in, tokens, guard, @Public, @CurrentUser
+  users/               # GET /users/me, user response mapping
+  uploads/             # Cloudinary and file checks
   <feature>/
     <feature>.module.ts
     <feature>.controller.ts
     <feature>.service.ts
     <feature>.service.spec.ts
     dto/ or <feature>.schemas.ts
-test/                  # end-to-end tests (*.e2e-spec.ts)
+test/                  # end-to-end tests (*.e2e-spec.ts), fixtures/
+  setup-env.ts         # fixed config for every test run
+  support/             # unit-test helpers (in-memory Prisma stand-in)
+  e2e-support/         # throwaway database setup, e2e app
 prisma/                # schema.prisma and migrations/
 prompts/               # feature plans (history)
 ```
@@ -105,11 +112,22 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - Money is stored and computed in integer minor units (kobo/cents), never floats. Wallet changes run in a transaction and are recorded as ledger entries, so a balance can always be explained.
 - Changing a route or response shape means updating the mobile app's API types in the same feature.
 
+## Auth
+
+- Every route needs `Authorization: Bearer <access token>` (global `AccessTokenGuard`). Open a route with `@Public()`; read the caller with `@CurrentUser()` (`{ id }`).
+- Access tokens: JWT, 1 hour, `JWT_ACCESS_SECRET`, audience `shoppa:access`. Refresh tokens: random, stored as SHA-256 only, 30 days, one use (refresh deletes and replaces in one statement), deleted on log out. Sign-up pass: JWT, 30 minutes, its own secret and audience.
+- Passwords: argon2id via `PasswordService`. Never return or log `passwordHash`; responses go through `toUserResponse`.
+- Phones are stored E.164 (`+234…`), emails trimmed and lowercased. Nigeria only for now.
+- Log in answers a wrong password and an unknown phone with the same 401. Code and log-in routes are limited to 5 a minute per IP (`@Throttle`); the default is 60.
+- Verification code is the fixed `OTP_CODE` until an SMS service is chosen.
+
 ## Testing
 
-- Unit tests sit beside the code as `*.spec.ts` and mock external dependencies, `PrismaService` included (override it in `Test.createTestingModule`). Write them for every critical or important rule as it is built (wallet balance, payment, offer acceptance, permissions), and run them before the step is called done.
-- End-to-end tests live in `test/` and run the real app with Supertest against a separate test database (its own `DATABASE_URL`), never the dev database. Write them only for the critical flows agreed with the user, listed here once agreed:
-  - _None agreed yet._
+- Unit tests sit beside the code as `*.spec.ts` and mock external dependencies, `PrismaService` included (override it in `Test.createTestingModule`, or use `test/support/fake-prisma.ts`). Write them for every critical or important rule as it is built (wallet balance, payment, offer acceptance, permissions), and run them before the step is called done.
+- All test runs get fixed config from `test/setup-env.ts`, never the developer's `.env`. Cloudinary is always mocked.
+- End-to-end tests live in `test/` and run the real app with Supertest against the **throwaway database** (`THROW_AWAY_DB`, in `.env` or the environment), never `DATABASE_URL`. The run applies every migration first and drops what it created at the end (`test/e2e-support/`). In it: work in `public`, never create or drop a schema, refuse to run if it holds tables this project didn't create. Write them only for the critical flows agreed with the user:
+  - Sign-up (code, verify, register with and without a photo, taken phone and email) and log in (log in, `/users/me`, refresh rotation, log out). `test/auth.e2e-spec.ts`.
+- Never run tests, scripts or manual checks against `DATABASE_URL`: it is the user's dev database.
 - Add or update tests for every behaviour change. Never mark a check passed without running it.
 
 ## Security
