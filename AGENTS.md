@@ -23,6 +23,7 @@ Use these names in code, routes and copy so both repos say the same thing.
 - Config: `@nestjs/config`, global, reads `.env`.
 - `GET /health` returns `{ "status": "ok" }`.
 - Auth: phone + password, JWT access tokens and rotating refresh tokens (see Auth). Plan: `prompts/01-auth.md`.
+- Push notifications are not built: remote push needs an Expo development build, which the app doesn't have yet (Expo Go only). Don't add sending code until a plan asks for it.
 
 ## Commands
 
@@ -75,7 +76,7 @@ Group code by feature, not by file type.
 src/
   main.ts              # bootstrap and global setup
   app.module.ts        # composes feature and infrastructure modules only
-  common/              # guards, pipes, filters, interceptors (small, focused files)
+  common/              # guards, pipes, filters, paging.ts, uuid.ts (small, focused files)
   config/              # environment config and validation
   generated/prisma/    # generated Prisma client (gitignored)
   prisma/              # PrismaModule + PrismaService
@@ -84,6 +85,7 @@ src/
   users/               # GET /users/me, user response mapping
   uploads/             # Cloudinary, file checks, POST /uploads/item-images
   posts/               # POST /posts, GET /me/posts(/:id), money and instalment rules
+  offers/              # POST /posts/:postId/offers, GET /me/posts/:postId/offers
   <feature>/
     <feature>.module.ts
     <feature>.controller.ts
@@ -113,8 +115,10 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - Money is stored and computed in integer minor units (kobo/cents), never floats. Wallet changes run in a transaction and are recorded as ledger entries, so a balance can always be explained.
 - Changing a route or response shape means updating the mobile app's API types in the same feature.
 - A user's own records live under `/me/...` (e.g. `/me/posts`), always filtered by the token's user. Plain resource paths (`/posts`, `/posts/:id`) are kept for views other users will get later, with their own response fields.
-- Lists page by number: query `page` (from 1, default 1) and `limit` (1 to 50, default 20); response `{ <items>, page, limit, total, totalPages }`. A page past the end is an empty list with the real total. Read the count and the page in one `$transaction` and order by a unique tie-breaker after the sort field (e.g. `createdAt desc, id desc`).
-- Reading one of the caller's own records: a missing record, someone else's, and a malformed id all answer the same 404, so ids can't be probed.
+- Lists page by number: query `page` (from 1, default 1) and `limit` (1 to 50, default 20); response `{ <items>, page, limit, total, totalPages }`. A page past the end is an empty list with the real total. Read the count and the page in one `$transaction` and order by a unique tie-breaker after the sort field (e.g. `createdAt desc, id desc`). Use `src/common/paging.ts` (`pagingQuerySchema`, extended for filters; `skipFor`; `pageInfo`), not a new copy.
+- A user acting on someone else's record uses the plain path (`POST /posts/:postId/offers`); the owner's view of the same records goes under `/me` (`GET /me/posts/:postId/offers`).
+- Show other users by short name (`shortName`: "Adamu G.") with id and photo only, never their full last name, phone or email.
+- Reading one of the caller's own records: a missing record, someone else's, and a malformed id all answer the same 404, so ids can't be probed. Check ids with `UUID` from `src/common/uuid.ts`.
 
 ## Auth
 
@@ -124,6 +128,7 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - Phones are stored E.164 (`+234…`), emails trimmed and lowercased. Nigeria only for now.
 - Log in answers a wrong password and an unknown phone with the same 401. Code and log-in routes are limited to 5 a minute per IP (`@Throttle`); the default is 60.
 - Verification code is the fixed `OTP_CODE` until an SMS service is chosen.
+- `goal` at register is `BUY` (default) or `EARN`. The app only sends `BUY`; shopper (`EARN`) accounts are made through the API (Postman) until the app has a shopper sign-up. Nothing yet restricts actions by goal.
 - Rate limits count signed-in requests per user and signed-out ones per IP (`UserThrottlerGuard`, which runs after `AccessTokenGuard`). Keep that guard order.
 
 ## Posts
@@ -137,6 +142,15 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - `PostStatus` is `OPEN` or `COMPLETED`. Nothing sets `COMPLETED` yet; a later feature will.
 - `GET /me/posts?status=&page=&limit=` lists the buyer's posts newest first as summaries (`toPostSummary`: no note, items or instalments, plus `itemCount`). `GET /me/posts/:id` returns `{ post }` in the same shape as `POST /posts` (`toPostResponse`), or 404 "Post not found." (`PostsService.findMine`). Both use the general 60-a-minute limit.
 
+## Offers
+
+- `POST /posts/:postId/offers` `{ price, message }`: any signed-in user except the post's owner (403 "You can't make an offer on your own post."), on an `OPEN` post only (409 "This post isn't taking offers."), one per shopper per post (409 "You've already made an offer on this post.", also from the `(postId, shopperId)` unique index on a race). A missing post or bad id is 404 "Post not found.". 10 a minute per user.
+- Price: whole naira, ₦1 to ₦10,000,000 (the budget's limits; above the post's budget is allowed), stored ×100 as `priceAmount` with `currency`. Message: trimmed, 1 to 500 characters.
+- One nested write saves the offer, its `Conversation` (one per offer: `offerId` unique, plus `postId`, `buyerId`, `shopperId`) and the message as the conversation's first `Message` from the shopper. All or nothing.
+- `OfferStatus` is `PENDING` only; `ACCEPTED`/`DECLINED` come with accepting offers.
+- `GET /me/posts/:postId/offers?page=&limit=`: the post owner's paged list, newest first, each `{ id, priceAmount, currency, status, createdAt, conversationId, shopper: { id, name, avatarUrl } }`. Anyone else gets the same 404 as `GET /me/posts/:id`.
+- Not built yet: reading or sending messages, accepting or withdrawing offers, push notifications, a shopper's list of posts or of their own offers.
+
 ## Testing
 
 - Unit tests sit beside the code as `*.spec.ts` and mock external dependencies, `PrismaService` included (override it in `Test.createTestingModule`, or use `test/support/fake-prisma.ts`). Write them for every critical or important rule as it is built (wallet balance, payment, offer acceptance, permissions), and run them before the step is called done.
@@ -145,6 +159,8 @@ Create code with the CLI so files are named and registered consistently: `npx ne
   - Sign-up (code, verify, register with and without a photo, taken phone and email) and log in (log in, `/users/me`, refresh rotation, log out). `test/auth.e2e-spec.ts`.
   - Create a post (item photo upload, post with and without photos, each payment type, bad fields, a photo link from elsewhere, signed out). `test/posts.e2e-spec.ts`.
   - Listing and viewing your own posts has unit and HTTP tests only (`src/posts/my-posts.*.spec.ts`), by the user's choice.
+  - Offers (a shopper signs up with `EARN` and offers; offer, conversation and first message in Postgres; the buyer's paged list with short names; own post, repeat, completed post; only the owner can list). `test/offers.e2e-spec.ts`.
+- New tables go into `OWNED_TABLES`/`OWNED_TYPES` (`test/e2e-support/throwaway-db.ts`) and `emptyTables` (`e2e-app.ts`) in the same commit as their migration's tests.
 - Never run tests, scripts or manual checks against `DATABASE_URL`: it is the user's dev database.
 - Add or update tests for every behaviour change. Never mark a check passed without running it.
 

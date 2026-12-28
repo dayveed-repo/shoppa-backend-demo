@@ -1,6 +1,6 @@
 # 04. Offers on a post
 
-Status: approved
+Status: done
 Branch: feature/offers
 Date: 2026-12-28
 
@@ -98,4 +98,27 @@ Each step is one commit. Stop after each and wait for the user to commit.
 
 ## Result
 
-Filled in at close-out.
+Built 2026-12-28 on `feature/offers`.
+
+**Commits**
+1. `feat(auth): let the API register shoppers`: `goal` accepts `BUY` or `EARN` ("Choose a goal of BUY or EARN."); the app is unchanged.
+2. Tables: `offers`, `conversations`, `messages`, `offer_status`; migration `20261228190000_add_offers_and_conversations`. Replayed on `THROW_AWAY_DB` only; not applied to `DATABASE_URL`. (Committed with the message of step 1; the content is the tables.)
+3. and 4. `feat(offers): make an offer and list the offers on my post`: one commit, since both routes share the service, controller and tests. Paging and the id check moved to `src/common/paging.ts` and `src/common/uuid.ts`, shared with My posts.
+5. `test/offers.e2e-spec.ts`, plus the new tables in `emptyTables`.
+6. AGENTS.md: Offers section, `/me` vs plain paths for acting on others' records, short names, shared paging, goal at register, push not built.
+
+**Routes as built**
+- `POST /posts/:postId/offers` → 201 `{ offer: { id, postId, priceAmount, currency, status, conversationId, createdAt } }`.
+- `GET /me/posts/:postId/offers?page=&limit=` → `{ offers: [{ id, priceAmount, currency, status, createdAt, conversationId, shopper: { id, name, avatarUrl } }], page, limit, total, totalPages }`.
+- Messages: "Enter your price.", "Enter your price in whole naira.", "Enter a price of at least ₦1.", "Your price can be at most ₦10,000,000.", "Write a message to the buyer.", "Your message can be at most 500 characters.", "You can't make an offer on your own post.", "This post isn't taking offers.", "You've already made an offer on this post.", "Post not found.".
+
+**Checks at close**
+- Lint, Prettier, build: pass.
+- Unit tests: 247 of 247.
+- End-to-end on the throwaway database: 17 of 17 (4 new); database empty afterwards.
+
+**Later**
+- Push notifications for new offers (needs an Expo development build).
+- Reading and sending chat messages; accepting, declining, changing or withdrawing an offer.
+- A shopper's view of open posts and of their own offers; a shopper sign-up in the app.
+- Whether only `EARN` accounts may offer (any account but the owner can, for now).
