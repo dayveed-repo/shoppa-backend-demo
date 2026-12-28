@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
@@ -8,8 +9,27 @@ import { SESSION_ENDED_MESSAGE } from '../auth/token.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CloudinaryService } from '../uploads/cloudinary.service.js';
 import { planInstalments, POST_CURRENCY, toMinorUnits } from './money.js';
-import { toPostResponse, type PostResponse } from './post.response.js';
-import { ITEM_IMAGE_MESSAGE, type CreatePostBody } from './posts.schemas.js';
+import {
+  toPostResponse,
+  toPostSummary,
+  type PostPage,
+  type PostResponse,
+} from './post.response.js';
+import {
+  ITEM_IMAGE_MESSAGE,
+  type CreatePostBody,
+  type ListMyPostsQuery,
+} from './posts.schemas.js';
+
+export const POST_NOT_FOUND = 'Post not found.';
+
+/** Post ids are UUIDs; anything else can't be a post (answered as 404). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const CHILDREN = {
+  items: { orderBy: { position: 'asc' } },
+  instalments: { orderBy: { position: 'asc' } },
+} as const;
 
 @Injectable()
 export class PostsService {
@@ -47,10 +67,7 @@ export class PostsService {
             create: planInstalments(body.paymentType, budgetAmount),
           },
         },
-        include: {
-          items: { orderBy: { position: 'asc' } },
-          instalments: { orderBy: { position: 'asc' } },
-        },
+        include: CHILDREN,
       });
       return toPostResponse(post);
     } catch (error) {
@@ -63,6 +80,58 @@ export class PostsService {
       }
       throw error;
     }
+  }
+
+  /**
+   * One page of the buyer's own posts, newest first (id breaks ties so pages
+   * stay stable). The count and the page are read together so they agree.
+   */
+  async listMine(
+    buyerId: string,
+    { status, page, limit }: ListMyPostsQuery,
+  ): Promise<PostPage> {
+    const where = status ? { buyerId, status } : { buyerId };
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.post.count({ where }),
+      this.prisma.post.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+        select: {
+          id: true,
+          category: true,
+          budgetAmount: true,
+          currency: true,
+          paymentType: true,
+          deliveryAddress: true,
+          status: true,
+          createdAt: true,
+          _count: { select: { items: true } },
+        },
+      }),
+    ]);
+    return {
+      posts: rows.map(toPostSummary),
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  /**
+   * One of the buyer's own posts in full. Someone else's post, a missing one
+   * and a malformed id all answer the same 404, so ids can't be probed.
+   */
+  async findMine(buyerId: string, id: string): Promise<PostResponse> {
+    if (!UUID.test(id)) throw new NotFoundException(POST_NOT_FOUND);
+    const post = await this.prisma.post.findFirst({
+      where: { id, buyerId },
+      include: CHILDREN,
+    });
+    if (!post) throw new NotFoundException(POST_NOT_FOUND);
+    return toPostResponse(post);
   }
 
   /** Photo links must be item photos in our own Cloudinary account. */

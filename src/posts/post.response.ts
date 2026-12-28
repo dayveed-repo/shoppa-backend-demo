@@ -67,3 +67,52 @@ export function toPostResponse(post: PostWithChildren): PostResponse {
     createdAt: post.createdAt.toISOString(),
   };
 }
+
+/** One row of GET /me/posts: no items, note or instalments (details only). */
+export interface PostSummary {
+  id: string;
+  category: string;
+  budgetAmount: number;
+  currency: string;
+  paymentType: PaymentType;
+  deliveryAddress: string;
+  status: PostStatus;
+  itemCount: number;
+  createdAt: string;
+}
+
+/** A post row as `PostsService.listMine` selects it. */
+export interface PostSummaryRow {
+  id: string;
+  category: string;
+  budgetAmount: number;
+  currency: string;
+  paymentType: PaymentType;
+  deliveryAddress: string;
+  status: PostStatus;
+  createdAt: Date;
+  _count: { items: number };
+}
+
+export function toPostSummary(row: PostSummaryRow): PostSummary {
+  return {
+    id: row.id,
+    category: row.category,
+    budgetAmount: row.budgetAmount,
+    currency: row.currency,
+    paymentType: row.paymentType,
+    deliveryAddress: row.deliveryAddress,
+    status: row.status,
+    itemCount: row._count.items,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+/** GET /me/posts: one page, newest first. */
+export interface PostPage {
+  posts: PostSummary[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}

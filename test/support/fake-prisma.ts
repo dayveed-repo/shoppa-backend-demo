@@ -37,7 +37,7 @@ interface PostRow {
   currency: string;
   paymentType: 'FULL' | 'TWO_INSTALMENTS' | 'THREE_INSTALMENTS';
   deliveryAddress: string;
-  status: 'OPEN';
+  status: 'OPEN' | 'COMPLETED';
   createdAt: Date;
   updatedAt: Date;
   items: {
@@ -64,6 +64,30 @@ interface PostCreateData {
 }
 
 type Where = Record<string, unknown>;
+
+type Order = Record<string, 'asc' | 'desc'>;
+
+/** Sorts by each key in turn, like Prisma's `orderBy` array. */
+const byOrder =
+  <T extends object>(orderBy: Order[]) =>
+  (a: T, b: T): number => {
+    for (const order of orderBy) {
+      const [key, dir] = Object.entries(order)[0];
+      const x = a[key as keyof T] as number | string | Date;
+      const y = b[key as keyof T] as number | string | Date;
+      if (x < y) return dir === 'asc' ? -1 : 1;
+      if (x > y) return dir === 'asc' ? 1 : -1;
+    }
+    return 0;
+  };
+
+/** `include` of a post's children, in position order like the service asks. */
+const withChildren = (row: PostRow) => {
+  const copy = structuredClone(row);
+  copy.items.sort((a, b) => a.position - b.position);
+  copy.instalments.sort((a, b) => a.position - b.position);
+  return copy;
+};
 
 const matches = (row: object, where: Where): boolean =>
   Object.entries(where).every(([key, value]) =>
@@ -93,8 +117,46 @@ export function createFakePrisma() {
     users,
     refreshTokens,
     posts,
+    /** Array form only: runs the queries and returns their results in order. */
+    $transaction: async <T extends readonly unknown[]>(queries: T) =>
+      Promise.all(queries) as Promise<{
+        -readonly [K in keyof T]: Awaited<T[K]>;
+      }>,
     /** Nested create of a post with its items and instalments, like Prisma's. */
     post: {
+      count: async ({ where }: { where: Where }) =>
+        posts.filter((p) => matches(p, where)).length,
+      findMany: async ({
+        where,
+        orderBy,
+        skip = 0,
+        take,
+      }: {
+        where: Where;
+        orderBy: Order[];
+        skip?: number;
+        take?: number;
+        select?: unknown;
+      }) =>
+        posts
+          .filter((p) => matches(p, where))
+          .sort(byOrder<PostRow>(orderBy))
+          .slice(skip, take === undefined ? undefined : skip + take)
+          .map((p) => {
+            const {
+              items,
+              instalments: _instalments,
+              note: _note,
+              buyerId: _buyerId,
+              updatedAt: _updatedAt,
+              ...rest
+            } = structuredClone(p);
+            return { ...rest, _count: { items: items.length } };
+          }),
+      findFirst: async ({ where }: { where: Where; include?: unknown }) => {
+        const row = posts.find((p) => matches(p, where));
+        return row ? withChildren(row) : null;
+      },
       create: async ({ data }: { data: PostCreateData }) => {
         if (!users.some((u) => u.id === data.buyerId)) {
           throw new Prisma.PrismaClientKnownRequestError(

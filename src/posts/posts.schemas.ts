@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PaymentType } from '../generated/prisma/enums.js';
+import { PaymentType, PostStatus } from '../generated/prisma/enums.js';
 import { BUDGET_LIMITS } from './money.js';
 
 /** Limits from prompts/02-create-post.md. */
@@ -78,3 +78,27 @@ export const createPostSchema = z.object({
 });
 
 export type CreatePostBody = z.infer<typeof createPostSchema>;
+
+/** Paging limits for GET /me/posts (prompts/03-my-posts.md). */
+export const LIST_LIMITS = { defaultLimit: 20, maxLimit: 50 } as const;
+
+const wholeNumber = (message: string) =>
+  z.coerce.number({ error: message }).int(message);
+
+/** Query of GET /me/posts. `status` left out means every status. */
+export const listMyPostsQuerySchema = z.object({
+  status: z
+    .enum(Object.values(PostStatus) as [PostStatus, ...PostStatus[]], {
+      error: `Choose a status of ${Object.values(PostStatus).join(' or ')}.`,
+    })
+    .optional(),
+  page: wholeNumber('Page must be a whole number.')
+    .min(1, 'Page must be 1 or more.')
+    .default(1),
+  limit: wholeNumber('Limit must be a whole number.')
+    .min(1, 'Limit must be 1 or more.')
+    .max(LIST_LIMITS.maxLimit, `Limit can be at most ${LIST_LIMITS.maxLimit}.`)
+    .default(LIST_LIMITS.defaultLimit),
+});
+
+export type ListMyPostsQuery = z.infer<typeof listMyPostsQuerySchema>;
