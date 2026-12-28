@@ -103,4 +103,15 @@ Each step is one commit. Stop after each and wait for the user to commit.
 
 ## Result
 
-Filled in at close-out.
+Done 2026-12-28 on `feature/create-post`. All six steps built; the user committed each one.
+
+- Step 1: `Post`, `PostItem`, `PostInstalment`, enums `PostStatus` and `PaymentType`. Migration `20261228130000_add_posts`, written with `prisma migrate diff` from the last committed schema, replayed on the throwaway database, not applied to the dev database. Money columns renamed at the user's request before commit: `budgetAmount` (`budget_amount`) and `amount`, smallest unit, with `currency`.
+- Step 2: `src/posts/money.ts` (whole naira to kobo, `splitAmount`, `planInstalments`) and `src/posts/posts.schemas.ts` (trimmed text, limits, plain messages, photo-link shape).
+- Step 3: one upload path for avatars and item photos (`CloudinaryService.upload`, `createImageFilePipe`); `POST /uploads/item-images`. Differences from the plan:
+  - Photo errors (avatar too) now answer in the shared `message` and `fields` shape, not plain text. The app already reads that shape.
+  - Rate limits count per user when signed in (`UserThrottlerGuard`), per IP otherwise. `AccessTokenGuard` now runs before the rate limit so the user is known.
+- Step 4: `POST /posts`, nested create (post, items, instalments together). The service checks photo links against our own cloud name (`isOwnItemImage`), not only their shape. A token whose account is gone gets 401 instead of a 500 (`P2003`).
+- Step 5: `test/posts.e2e-spec.ts`, 6 tests; e2e uses the real photo-link check with uploads mocked.
+- Checks at close: unit 183 of 183, e2e 13 of 13 (throwaway database empty afterwards), lint, Prettier and build pass.
+- Not checked: a real upload to Cloudinary (needs a signed-in user on the dev database); it gets tried from the phone in the mobile feature.
+- Left for later: removing item photos that were uploaded for a post never sent.

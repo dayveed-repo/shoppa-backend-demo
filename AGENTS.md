@@ -60,7 +60,7 @@ PostgreSQL with Prisma ORM **7** (`prisma@7`, `@prisma/client@7`, `@prisma/adapt
 - `PrismaService` (`src/prisma/`) is the one client. Feature modules import `PrismaModule` and inject it; never `new PrismaClient()`.
 - Every model change ships with a migration file written by `db:migrate:create`, in the same commit as the schema change. Never apply migrations, `db push` or reset any database unless the user says so in that conversation.
 - Models: singular PascalCase (`ShoppingList`), fields camelCase, tables mapped to snake_case plural with `@@map`. IDs are `String @id @default(uuid())`. Every model has `createdAt` and `updatedAt`.
-- Money columns are `Int` in minor units (or `BigInt` if a total can pass 2^53). Never `Float` or `Decimal` for money.
+- Money columns are `Int` in minor units (or `BigInt` if a total can pass 2^53). Never `Float` or `Decimal` for money. Name them without a currency (`budgetAmount`, `amount`, not `budgetKobo`) and keep an ISO `currency` column beside them (`NGN` for now), so another currency needs no rename.
 - Timestamps are UTC (`@db.Timestamptz`).
 - Scope by owner in the `where` clause (`{ id, buyerId: user.id }`), not after loading.
 - Wallet and payment writes run in `prisma.$transaction`, never awaiting an outside HTTP call inside one.
@@ -82,7 +82,8 @@ src/
   health/              # GET /health
   auth/                # sign-up, log in, tokens, guard, @Public, @CurrentUser
   users/               # GET /users/me, user response mapping
-  uploads/             # Cloudinary and file checks
+  uploads/             # Cloudinary, file checks, POST /uploads/item-images
+  posts/               # POST /posts, money and instalment rules
   <feature>/
     <feature>.module.ts
     <feature>.controller.ts
@@ -120,13 +121,24 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - Phones are stored E.164 (`+234…`), emails trimmed and lowercased. Nigeria only for now.
 - Log in answers a wrong password and an unknown phone with the same 401. Code and log-in routes are limited to 5 a minute per IP (`@Throttle`); the default is 60.
 - Verification code is the fixed `OTP_CODE` until an SMS service is chosen.
+- Rate limits count signed-in requests per user and signed-out ones per IP (`UserThrottlerGuard`, which runs after `AccessTokenGuard`). Keep that guard order.
+
+## Posts
+
+- `POST /posts` (JSON) saves a post with its items and instalment rows in one nested write. The buyer is always the token's user, never a body field.
+- Budget: whole naira from the app (₦1 to ₦10,000,000), stored ×100 as `budgetAmount` with `currency`. Conversions and splits live in `src/posts/money.ts` only.
+- `paymentType` is `FULL`, `TWO_INSTALMENTS` or `THREE_INSTALMENTS`. `FULL` has no instalment rows; otherwise one row per payment (position from 1), split with `splitAmount` so the extra smallest units go on the earliest payments and the rows always add up to the budget.
+- Category is free text (1 to 60 characters); the app owns the list. Note 1 to 250, address 1 to 200 (text only), 1 to 50 items with names 1 to 80, positions from 0.
+- Item photos upload first through `POST /uploads/item-images` (PNG/JPEG by contents, 5 MB, 512 × 512 in `shoppa/items`, 20 a minute per user). A post only accepts photo links that `CloudinaryService.isOwnItemImage` confirms are in our own account and folder; others get 400 under `items.<i>.imageUrl`.
+- 10 posts a minute per user. Photos uploaded for a post that is never sent stay in Cloudinary; cleaning them up is a later feature.
 
 ## Testing
 
 - Unit tests sit beside the code as `*.spec.ts` and mock external dependencies, `PrismaService` included (override it in `Test.createTestingModule`, or use `test/support/fake-prisma.ts`). Write them for every critical or important rule as it is built (wallet balance, payment, offer acceptance, permissions), and run them before the step is called done.
-- All test runs get fixed config from `test/setup-env.ts`, never the developer's `.env`. Cloudinary is always mocked.
+- All test runs get fixed config from `test/setup-env.ts`, never the developer's `.env`. Cloudinary uploads are always mocked; the photo-link check stays real in e2e.
 - End-to-end tests live in `test/` and run the real app with Supertest against the **throwaway database** (`THROW_AWAY_DB`, in `.env` or the environment), never `DATABASE_URL`. The run applies every migration first and drops what it created at the end (`test/e2e-support/`). In it: work in `public`, never create or drop a schema, refuse to run if it holds tables this project didn't create. Write them only for the critical flows agreed with the user:
   - Sign-up (code, verify, register with and without a photo, taken phone and email) and log in (log in, `/users/me`, refresh rotation, log out). `test/auth.e2e-spec.ts`.
+  - Create a post (item photo upload, post with and without photos, each payment type, bad fields, a photo link from elsewhere, signed out). `test/posts.e2e-spec.ts`.
 - Never run tests, scripts or manual checks against `DATABASE_URL`: it is the user's dev database.
 - Add or update tests for every behaviour change. Never mark a check passed without running it.
 
