@@ -134,7 +134,7 @@ describe('Create a post (e2e)', () => {
     ).toBe(0);
   });
 
-  it('splits 3 instalments with the extra kobo on the earliest payments', async () => {
+  it('splits 3 instalments with the leftover kobo on the last payment', async () => {
     const res = await post({
       ...basePost,
       paymentType: 'THREE_INSTALMENTS',
@@ -144,7 +144,7 @@ describe('Create a post (e2e)', () => {
     const amounts = res.body.post.instalments.map(
       (i: { amount: number }) => i.amount,
     );
-    expect(amounts).toEqual([1_666_667, 1_666_667, 1_666_666]);
+    expect(amounts).toEqual([1_666_666, 1_666_666, 1_666_668]);
   });
 
   it('refuses bad fields and saves nothing', async () => {

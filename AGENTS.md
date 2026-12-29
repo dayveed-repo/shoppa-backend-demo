@@ -137,7 +137,7 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 
 - `POST /posts` (JSON) saves a post with its items and instalment rows in one nested write. The buyer is always the token's user, never a body field.
 - Budget: whole naira from the app (₦1 to ₦10,000,000), stored ×100 as `budgetAmount` with `currency`. Conversions and splits live in `src/posts/money.ts` only.
-- `paymentType` is `FULL`, `TWO_INSTALMENTS` or `THREE_INSTALMENTS`. `FULL` has no instalment rows; otherwise one row per payment (position from 1), split with `splitAmount` so the extra smallest units go on the earliest payments and the rows always add up to the budget.
+- `paymentType` is `FULL`, `TWO_INSTALMENTS` or `THREE_INSTALMENTS`. `FULL` has no instalment rows; otherwise one row per payment (position from 1), split with `splitAmount`: every part is rounded down and the last takes what's left, so the rows always add up to the budget (posts made before 2026-12-29 keep the older extra-on-earliest split).
 - Category is free text (1 to 60 characters); the app owns the list. Note 1 to 250, address 1 to 200 (text only), 1 to 50 items with names 1 to 80, positions from 0.
 - Item photos upload first through `POST /uploads/item-images` (PNG/JPEG by contents, 5 MB, 512 × 512 in `shoppa/items`, 20 a minute per user). A post only accepts photo links that `CloudinaryService.isOwnItemImage` confirms are in our own account and folder; others get 400 under `items.<i>.imageUrl`.
 - 10 posts a minute per user. Photos uploaded for a post that is never sent stay in Cloudinary; cleaning them up is a later feature.
