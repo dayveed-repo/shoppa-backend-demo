@@ -11,8 +11,11 @@ the app (My posts → the post → Offers), and the chat in the app's Messages t
 - **Backend running:** `npm run start:dev`. It listens on `PORT` from `.env` (3000 by default).
 - **Database up to date:** the offers tables come from the migration
   `20261228190000_add_offers_and_conversations`, and chat's read times and
-  photos from `20261228210000_add_message_read_and_photos`. Until both are
-  applied to the database in `DATABASE_URL`, offers and chat fail with a 500.
+  photos from `20261228210000_add_message_read_and_photos`, and wallets and
+  orders from `20261229180000_add_wallets_and_orders`. Until they're applied
+  to the database in `DATABASE_URL`, those routes fail with a 500.
+- **`WALLET_ENCRYPTION_KEY` in `.env`:** without it the backend won't start
+  (see `.env.example` for how to make one).
 - **A buyer with a post:** sign up in the app and post a list.
 - **A shopper account:** the three sample shoppers already in the dev database:
 
@@ -41,6 +44,7 @@ with these variables, and select it:
 | `shopperToken`   | _(leave empty)_         |
 | `postId`         | _(leave empty)_         |
 | `conversationId` | _(leave empty)_         |
+| `orderId`        | _(leave empty)_         |
 
 Every request below sends JSON: in **Body**, choose **raw** and **JSON**.
 Signed-in requests need a header: in **Authorization**, choose **Bearer Token**
@@ -341,10 +345,86 @@ purple in the buyer's app. With nothing unread the answer is
 | 400    | "Send the message again."                       | `clientId` isn't a UUID.                                       |
 | 400    | "Choose a PNG or JPEG image."                   | The upload isn't a PNG or JPEG (by its contents).              |
 | 401    |                                                 | No token, or it expired (see step 6).                          |
+| 403    | "This offer was declined, so the chat is closed." | The buyer paid another shopper's offer on this post.         |
 | 404    | "Conversation not found."                       | Wrong id, or you're not the buyer or shopper in the chat.      |
 | 409    | "Send the message again."                       | That `clientId` was already used in another chat.              |
 | 413    |                                                 | The photo is over 5 MB.                                        |
 | 429    |                                                 | More than 30 messages, or 20 photos, in a minute.              |
+
+## 8. Checking the shopper's wallet
+
+Once the buyer pays your offer in the app, the chat gets an order, and when they
+confirm delivery the full price lands in your wallet. As the shopper you only
+watch; paying and confirming are the buyer's.
+
+### See the order
+
+**GET** `{{baseUrl}}/me/conversations/{{conversationId}}` → `conversation.order`
+is `null` until the buyer pays, then:
+
+```json
+{
+  "id": "…",
+  "conversationId": "…",
+  "status": "ACTIVE",
+  "priceAmount": 5000000,
+  "currency": "NGN",
+  "paymentType": "THREE_INSTALMENTS",
+  "heldAmount": 1666666,
+  "paidAmount": 1666666,
+  "leftAmount": 3333334,
+  "payments": [
+    { "position": 1, "amount": 1666666, "dueOn": "2026-12-29", "paidAt": "2026-12-29T10:00:00.000Z" },
+    { "position": 2, "amount": 1666666, "dueOn": "2027-01-05", "paidAt": null },
+    { "position": 3, "amount": 1666668, "dueOn": "2027-01-12", "paidAt": null }
+  ],
+  "completedAt": null,
+  "createdAt": "2026-12-29T10:00:00.000Z"
+}
+```
+
+Amounts are in kobo (`5000000` is ₦50,000). `heldAmount` is what Shoppa holds
+for you until the buyer confirms. Copy `id` into the `orderId` variable; then
+**GET** `{{baseUrl}}/me/orders/{{orderId}}` gives `{ "order": … }` in the same
+shape, to the buyer and to you only.
+
+`conversation.offer.status` tells you where you stand: `PENDING` (not paid yet),
+`IN_PROGRESS` (paid, go shopping), `DECLINED` (the buyer paid someone else; the
+chat is read-only) or `COMPLETED`.
+
+### See your wallet
+
+**GET** `{{baseUrl}}/me/wallet` with `{{shopperToken}}`:
+
+```json
+{
+  "wallet": {
+    "balanceAmount": 5000000,
+    "currency": "NGN",
+    "maxBalanceAmount": 1000000000,
+    "account": { "bankName": "Shoppa Demo", "number": "9912345678" }
+  }
+}
+```
+
+The account number is made up (a fictional bank) and only ever shown to its
+owner. Your wallet is made the first time you open it or get paid.
+
+**GET** `{{baseUrl}}/me/wallet/transactions?page=1&limit=20` lists your history,
+newest first. After the buyer confirms there's one row:
+
+```json
+{
+  "kind": "PAYOUT",
+  "title": "Grocery (food stuffs) · payout",
+  "amount": 5000000,
+  "balanceAfter": 5000000,
+  "orderId": "…"
+}
+```
+
+The payout is always the full offer price, in one row, however many payments
+the buyer made.
 
 ## Making a new shopper
 

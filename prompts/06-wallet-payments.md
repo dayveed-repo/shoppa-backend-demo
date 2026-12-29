@@ -1,6 +1,6 @@
 # 06. Wallet and paying offers
 
-Status: approved
+Status: done
 Branch: feature/wallet-payments
 Date: 2026-12-29
 
@@ -127,4 +127,44 @@ Each step is one commit. Stop after each and wait for the user to commit.
 
 ## Result
 
-Filled in at close-out.
+Built 2026-12-29 on `feature/wallet-payments`. The migration `20261229180000_add_wallets_and_orders` is written and replayed on the throwaway database; it is **not applied** to `DATABASE_URL`.
+
+**Commits (made by the user)**
+1. `feat(db): add wallets, orders and new statuses`: schema, migration with the four CHECKs, e2e table lists.
+2. `test(auth): give password-checking tests more time`: two auth tests timed out under full-suite load (real argon2), now 15 s like the rate-limit test.
+3. `feat(posts): put leftover kobo on the last payment`: `splitAmount` rounds down with the rest on the last; `planOrderPayments` with Lagos due dates.
+4. `feat(posts): count a repeated post once`: optional `clientId` on `POST /posts`, 201 or 200.
+5. `feat(wallet): add wallets and mock top-ups`: wallet, encrypted account number, `MoneyRequestsService`, `MockPaymentProvider`, `WALLET_ENCRYPTION_KEY` check.
+6. `feat(orders): pay an offer from the wallet`: order creation, statuses, `GET /me/orders/:id`, `order` on the chat, declined chats closed, `order:updated`.
+7. `feat(orders): pay in order and confirm delivery`: `/payments` and `/confirm`, order row locked first.
+8. `fix(wallet): answer a repeat sent at the same moment with the first result`.
+9. `test(wallet): add money flow end-to-end tests`.
+10. `docs(wallet): record money rules`: AGENTS.md Wallet and orders section (and Posts, Offers, Chat, Testing, Security updates), this Result, "Checking the shopper's wallet" in `docs/postman-offers.md`.
+
+**Changed from the plan**
+- A failed money request now also checks whether a copy with the same `clientId` was saved meanwhile and returns its result. Found by the e2e test: two identical payments at once gave 201 and 409 "This post already has an order." (the copy waited on the post's lock and then found it taken, never reaching the unique `clientId`).
+- Payments and confirmations lock the order row before anything else (`lockActive`), so one of each at the same moment take turns instead of deadlocking.
+- Confirming when the shopper's wallet can't take the payout is 409 "The shopper's wallet is full, so this payment can't be released yet." (not in the plan).
+- Wording: "You can pay up to N more payments."; a full-payment offer with `count` 2 is 400 "This offer is paid in one payment."; another `count` over the post's number of payments is "Choose between 1 and N payments."; "Your wallet is full. It can hold up to ₦10,000,000." when not even ₦100 fits.
+- Payout history title: "<category> · payout".
+- Order responses also carry `conversationId` (null only if the chat were gone).
+
+**Routes as built**
+- `GET /me/wallet` → `{ wallet: { balanceAmount, currency, maxBalanceAmount, account { bankName, number } } }`.
+- `GET /me/wallet/transactions?page=&limit=` → `{ transactions: [{ id, kind, title, amount, balanceAfter, orderId, createdAt }], page, limit, total, totalPages }`.
+- `POST /me/wallet/top-ups` `{ clientId, amount }` → 201 `{ transaction, wallet }`, 200 for a repeat.
+- `POST /me/conversations/:id/order` `{ clientId, count }` → 201 `{ order, wallet }`, 200 for a repeat.
+- `GET /me/orders/:id` → `{ order }`.
+- `POST /me/orders/:id/payments` `{ clientId, count }` → 201 `{ order, wallet }`, 200 for a repeat.
+- `POST /me/orders/:id/confirm` `{ clientId }` → 200 `{ order, wallet }`, first time and on a repeat.
+- `GET /me/conversations/:id` gains `order`; `POST /posts` takes `clientId`; `GET /me/posts?status=IN_PROGRESS`; socket `order:updated { conversationId, order }`.
+
+**Checks at close**
+- Lint, Prettier (`src`, `test`), build: pass.
+- Unit tests: 422 of 422 (99 more than the 323 at the end of chat).
+- End-to-end on the throwaway database: 20 of 20 (3 new, money flows), run three times after the same-moment fix; database left empty.
+
+**Later**
+- Withdrawals to a bank, refunds, cancelling an order, payment reminders and overdue handling.
+- A real payment gateway behind `PaymentProvider`.
+- A shopper's list of their orders; push notifications for payments.
