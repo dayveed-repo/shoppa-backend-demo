@@ -150,6 +150,39 @@ describe('MoneyRequestsService.once', () => {
     expect(prisma.moneyRequests).toHaveLength(1);
   });
 
+  it('returns the first result when a copy saved first and broke a rule this one checks', async () => {
+    // As when two identical payments race: the second finds the post taken.
+    vi.spyOn(prisma.moneyRequest, 'findUnique').mockResolvedValueOnce(null);
+    const first = service.once(
+      userId,
+      CLIENT_ID,
+      'PAY',
+      { order: 1 },
+      async () => ({ n: 1 }),
+    );
+    await first;
+
+    const copy = await service.once(
+      userId,
+      CLIENT_ID,
+      'PAY',
+      { order: 1 },
+      async () => {
+        throw new ConflictException('This post already has an order.');
+      },
+    );
+
+    expect(copy).toEqual({ result: { n: 1 }, created: false });
+  });
+
+  it('passes the error on when no copy was saved', async () => {
+    await expect(
+      service.once(userId, CLIENT_ID, 'PAY', { order: 1 }, async () => {
+        throw new ConflictException('This post already has an order.');
+      }),
+    ).rejects.toEqual(new ConflictException('This post already has an order.'));
+  });
+
   it('keeps clientIds apart per user', async () => {
     const other = await prisma.user.create({
       data: {

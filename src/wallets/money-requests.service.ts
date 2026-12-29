@@ -37,9 +37,10 @@ export function fingerprintOf(
  * - the same `clientId` with a different request is 409 "Send the request again.";
  * - a request that fails (not enough money, say) saves nothing, so a retry
  *   can still go through once the buyer tops up;
- * - two copies at the same moment: the database keeps `(user_id, client_id)`
- *   unique, so the second rolls back whole (its money moves too) and returns
- *   the first one's result.
+ * - two copies at the same moment: the second waits on the first's locks,
+ *   then fails (the database keeps `(user_id, client_id)` unique, or a rule
+ *   sees the first one's change), rolls back whole, and returns the first
+ *   one's result.
  */
 @Injectable()
 export class MoneyRequestsService {
@@ -72,13 +73,12 @@ export class MoneyRequestsService {
       });
       return { result, created: true };
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        const saved = await this.stored<T>(userId, clientId, fingerprint);
-        if (saved) return { result: saved, created: false };
-      }
+      // A copy sent at the same moment may have saved first. This one then
+      // failed on the unique `client_id`, or on a rule the copy's own change
+      // broke (the post already has an order, say): either way, answer with
+      // the copy's result.
+      const saved = await this.stored<T>(userId, clientId, fingerprint);
+      if (saved) return { result: saved, created: false };
       throw error;
     }
   }
