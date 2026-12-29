@@ -25,6 +25,12 @@ import {
 
 export const POST_NOT_FOUND = 'Post not found.';
 
+/** A create's result: `created` is false when the `clientId` was already used. */
+export interface CreatePostResult {
+  post: PostResponse;
+  created: boolean;
+}
+
 export const POST_CHILDREN = {
   items: { orderBy: { position: 'asc' } },
   instalments: { orderBy: { position: 'asc' } },
@@ -38,6 +44,32 @@ export class PostsService {
   ) {}
 
   /**
+   * Saves a post once per `clientId`: a repeat of the same request (a retry
+   * after a lost reply) returns the buyer's first post with that `clientId`.
+   * Two repeats at the same moment can't both save: the database keeps
+   * `(buyer_id, client_id)` unique, and the loser returns the winner's post.
+   */
+  async createOnce(
+    buyerId: string,
+    body: CreatePostBody,
+  ): Promise<CreatePostResult> {
+    const earlier = await this.findByClientId(buyerId, body.clientId);
+    if (earlier) return { post: earlier, created: false };
+    try {
+      return { post: await this.create(buyerId, body), created: true };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const saved = await this.findByClientId(buyerId, body.clientId);
+        if (saved) return { post: saved, created: false };
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Saves a post for the signed-in buyer, with its items and instalment rows,
    * in one nested write: either all of it is saved or none of it.
    */
@@ -49,6 +81,7 @@ export class PostsService {
       const post = await this.prisma.post.create({
         data: {
           buyerId,
+          clientId: body.clientId ?? null,
           category: body.category,
           note: body.note,
           budgetAmount,
@@ -79,6 +112,18 @@ export class PostsService {
       }
       throw error;
     }
+  }
+
+  private async findByClientId(
+    buyerId: string,
+    clientId: string | undefined,
+  ): Promise<PostResponse | null> {
+    if (!clientId) return null;
+    const post = await this.prisma.post.findFirst({
+      where: { buyerId, clientId },
+      include: POST_CHILDREN,
+    });
+    return post ? toPostResponse(post) : null;
   }
 
   /**

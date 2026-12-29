@@ -40,8 +40,16 @@ export const postItemSchema = z.object({
     .optional(),
 });
 
-/** JSON body of POST /posts. Text is trimmed; the budget is whole naira. */
+/** The app made a bad `clientId`: the request itself went wrong. */
+export const SEND_POST_AGAIN = 'Send the post again.';
+
+/**
+ * JSON body of POST /posts. Text is trimmed; the budget is whole naira.
+ * `clientId` (made by the app once per post) makes a repeated request return
+ * the first post instead of saving another (prompts/06-wallet-payments.md).
+ */
 export const createPostSchema = z.object({
+  clientId: z.uuid({ error: SEND_POST_AGAIN }).optional(),
   category: requiredText(
     'Choose a category.',
     POST_LIMITS.categoryMax,

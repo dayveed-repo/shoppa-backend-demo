@@ -38,7 +38,8 @@ interface PostRow {
   currency: string;
   paymentType: 'FULL' | 'TWO_INSTALMENTS' | 'THREE_INSTALMENTS';
   deliveryAddress: string;
-  status: 'OPEN' | 'COMPLETED';
+  status: 'OPEN' | 'IN_PROGRESS' | 'COMPLETED';
+  clientId: string | null;
   createdAt: Date;
   updatedAt: Date;
   items: {
@@ -52,6 +53,7 @@ interface PostRow {
 
 interface PostCreateData {
   buyerId: string;
+  clientId?: string | null;
   category: string;
   note: string;
   budgetAmount: number;
@@ -301,10 +303,20 @@ export function createFakePrisma() {
             { code: 'P2003', clientVersion: 'fake' },
           );
         }
+        const clientId = data.clientId ?? null;
+        if (
+          clientId &&
+          posts.some(
+            (p) => p.buyerId === data.buyerId && p.clientId === clientId,
+          )
+        ) {
+          throw uniqueClash('client_id');
+        }
         const now = new Date();
         const row: PostRow = {
           id: randomUUID(),
           buyerId: data.buyerId,
+          clientId,
           category: data.category,
           note: data.note,
           budgetAmount: data.budgetAmount,

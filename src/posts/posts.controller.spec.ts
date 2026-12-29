@@ -88,6 +88,30 @@ describe('Post routes (HTTP)', () => {
     });
   });
 
+  it('answers 200 with the first post when the same clientId is sent again', async () => {
+    const auth = await signedInBuyer();
+    const clientId = '7c8e2f5a-1b3d-4e6f-9a0b-2c4d6e8f0a1b';
+
+    const first = await createPost(auth, { ...validPost, clientId }).expect(
+      201,
+    );
+    const repeat = await createPost(auth, { ...validPost, clientId }).expect(
+      200,
+    );
+
+    expect(repeat.body).toEqual(first.body);
+    expect(prisma.posts).toHaveLength(1);
+  });
+
+  it('refuses a clientId that is not a UUID', async () => {
+    const res = await createPost(await signedInBuyer(), {
+      ...validPost,
+      clientId: 'abc',
+    }).expect(400);
+    expect(res.body.fields).toEqual({ clientId: 'Send the post again.' });
+    expect(prisma.posts).toHaveLength(0);
+  });
+
   it('needs a signed-in user', async () => {
     await request(app.getHttpServer())
       .post('/posts')
