@@ -15,3 +15,8 @@ export const payPaymentsSchema = z.object({
 });
 
 export type PayPaymentsBody = z.infer<typeof payPaymentsSchema>;
+
+/** JSON body of POST /me/orders/:id/confirm. */
+export const confirmOrderSchema = z.object({ clientId: clientIdSchema });
+
+export type ConfirmOrderBody = z.infer<typeof confirmOrderSchema>;

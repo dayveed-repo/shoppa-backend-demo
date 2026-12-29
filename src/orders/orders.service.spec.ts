@@ -22,11 +22,16 @@ import { MockPaymentProvider } from '../wallets/mock-payment.provider.js';
 import { MoneyRequestsService } from '../wallets/money-requests.service.js';
 import { WalletsService } from '../wallets/wallets.service.js';
 import {
+  NOTHING_LEFT,
   OFFER_DECLINED,
+  ONLY_BUYER_CONFIRMS,
   ONLY_BUYER_PAYS,
+  ONLY_BUYER_PAYS_ORDER,
+  ORDER_COMPLETE,
   ORDER_NOT_FOUND,
   OrdersService,
   POST_HAS_ORDER,
+  SHOPPER_WALLET_FULL,
 } from './orders.service.js';
 
 const id = (n: number) =>
@@ -376,6 +381,236 @@ describe('OrdersService', () => {
       await expect(service.findMine(buyer, 'nope')).rejects.toEqual(
         new NotFoundException(ORDER_NOT_FOUND),
       );
+    });
+  });
+
+  describe('payNext', () => {
+    let orderId: string;
+
+    beforeEach(async () => {
+      await setUp('THREE_INSTALMENTS');
+      await topUp(20_000);
+      ({
+        result: {
+          order: { id: orderId },
+        },
+      } = await service.payOffer(buyer, chatA, { clientId: id(1), count: 1 }));
+      sink.mockClear();
+    });
+
+    it('pays the next payment in order, early', async () => {
+      await topUp(20_000, id(901));
+      const { result, created } = await service.payNext(buyer, orderId, {
+        clientId: id(2),
+        count: 1,
+      });
+
+      expect(created).toBe(true);
+      expect(result.order.payments.map((p) => p.paidAt !== null)).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      expect(result.order.heldAmount).toBe(3_333_332);
+      expect(prisma.walletTransactions.at(-1)!.title).toBe(
+        'Grocery (food stuffs) · 2nd of 3',
+      );
+      expect(sink).toHaveBeenCalledTimes(2);
+    });
+
+    it('pays the last two together', async () => {
+      await topUp(40_000, id(901));
+      const { result } = await service.payNext(buyer, orderId, {
+        clientId: id(2),
+        count: 2,
+      });
+      expect(result.order.leftAmount).toBe(0);
+      expect(result.order.heldAmount).toBe(5_000_000);
+      expect(result.order.status).toBe('ACTIVE');
+    });
+
+    it('refuses more than is left, then nothing left at all', async () => {
+      await expect(
+        service.payNext(buyer, orderId, { clientId: id(2), count: 3 }),
+      ).rejects.toEqual(
+        new BadRequestException('You can pay up to 2 more payments.'),
+      );
+
+      await topUp(40_000, id(901));
+      await service.payNext(buyer, orderId, { clientId: id(3), count: 2 });
+      await expect(
+        service.payNext(buyer, orderId, { clientId: id(4), count: 1 }),
+      ).rejects.toEqual(new ConflictException(NOTHING_LEFT));
+    });
+
+    it('counts a repeat once', async () => {
+      await topUp(20_000, id(901));
+      const first = await service.payNext(buyer, orderId, {
+        clientId: id(2),
+        count: 1,
+      });
+      const repeat = await service.payNext(buyer, orderId, {
+        clientId: id(2),
+        count: 1,
+      });
+      expect(repeat).toEqual({ result: first.result, created: false });
+      expect(prisma.orders[0].heldAmount).toBe(3_333_332);
+    });
+
+    it('refuses with the shortfall and changes nothing', async () => {
+      const error = await service
+        .payNext(buyer, orderId, { clientId: id(2), count: 1 })
+        .catch((e: unknown) => e);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        shortfallAmount: 1_666_666 - 333_334,
+      });
+      expect(prisma.orders[0].heldAmount).toBe(1_666_666);
+      expect(prisma.orderPayments.filter((p) => p.paidAt)).toHaveLength(1);
+    });
+
+    it('lets only the buyer pay; others get 404', async () => {
+      await expect(
+        service.payNext(shopperA, orderId, { clientId: id(2), count: 1 }),
+      ).rejects.toEqual(new ForbiddenException(ONLY_BUYER_PAYS_ORDER));
+      await expect(
+        service.payNext(shopperB, orderId, { clientId: id(2), count: 1 }),
+      ).rejects.toEqual(new NotFoundException(ORDER_NOT_FOUND));
+    });
+  });
+
+  describe('confirm', () => {
+    let orderId: string;
+
+    beforeEach(async () => {
+      await setUp('THREE_INSTALMENTS');
+      await topUp(20_000);
+      ({
+        result: {
+          order: { id: orderId },
+        },
+      } = await service.payOffer(buyer, chatA, { clientId: id(1), count: 1 }));
+      sink.mockClear();
+    });
+
+    it('pays the rest, pays the shopper the full price and completes everything', async () => {
+      await topUp(40_000, id(901));
+      const { result } = await service.confirm(buyer, orderId, {
+        clientId: id(2),
+      });
+
+      expect(result.order).toMatchObject({
+        status: 'COMPLETED',
+        heldAmount: 0,
+        paidAmount: 5_000_000,
+        leftAmount: 0,
+        completedAt: '2026-12-29T10:00:00.000Z',
+      });
+      expect(balance(shopperA)).toBe(5_000_000);
+      expect(balance(buyer)).toBe(6_000_000 - 5_000_000);
+      expect(result.wallet.balanceAmount).toBe(1_000_000);
+      expect(prisma.posts.find((p) => p.id === postId)!.status).toBe(
+        'COMPLETED',
+      );
+      expect(prisma.offers.find((o) => o.id === offerA)!.status).toBe(
+        'COMPLETED',
+      );
+      expect(prisma.offers.find((o) => o.id === offerB)!.status).toBe(
+        'DECLINED',
+      );
+    });
+
+    it("writes the buyer's payments and the shopper's payout to history", async () => {
+      await topUp(40_000, id(901));
+      await service.confirm(buyer, orderId, { clientId: id(2) });
+
+      const shopperWallet = prisma.wallets.find((w) => w.userId === shopperA)!;
+      expect(
+        prisma.walletTransactions
+          .filter((t) => t.walletId === shopperWallet.id)
+          .map((t) => [t.kind, t.title, t.amount, t.balanceAfter]),
+      ).toEqual([
+        ['PAYOUT', 'Grocery (food stuffs) · payout', 5_000_000, 5_000_000],
+      ]);
+      expect(
+        prisma.walletTransactions
+          .filter((t) => t.kind === 'PAYMENT')
+          .map((t) => t.title),
+      ).toEqual([
+        'Grocery (food stuffs) · 1st of 3',
+        'Grocery (food stuffs) · 2nd of 3',
+        'Grocery (food stuffs) · 3rd of 3',
+      ]);
+    });
+
+    it('needs nothing more when everything is paid', async () => {
+      await topUp(40_000, id(901));
+      await service.payNext(buyer, orderId, { clientId: id(2), count: 2 });
+      const before = balance(buyer);
+
+      await service.confirm(buyer, orderId, { clientId: id(3) });
+
+      expect(balance(buyer)).toBe(before);
+      expect(balance(shopperA)).toBe(5_000_000);
+    });
+
+    it("refuses with the shortfall when the buyer can't pay the rest, and completes nothing", async () => {
+      const error = await service
+        .confirm(buyer, orderId, { clientId: id(2) })
+        .catch((e: unknown) => e);
+
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        message: 'Not enough in your wallet.',
+        shortfallAmount: 3_333_334 - 333_334,
+      });
+      expect(prisma.orders[0]).toMatchObject({
+        status: 'ACTIVE',
+        heldAmount: 1_666_666,
+      });
+      expect(balance(shopperA)).toBe(0);
+      expect(prisma.offers.find((o) => o.id === offerA)!.status).toBe(
+        'IN_PROGRESS',
+      );
+    });
+
+    it("refuses when the shopper's wallet can't take the payout", async () => {
+      await topUp(40_000, id(901));
+      await wallets.topUp(shopperA, { clientId: id(902), amount: 9_990_000 });
+
+      await expect(
+        service.confirm(buyer, orderId, { clientId: id(2) }),
+      ).rejects.toEqual(new ConflictException(SHOPPER_WALLET_FULL));
+      expect(prisma.orders[0].status).toBe('ACTIVE');
+      expect(balance(buyer)).toBe(6_000_000 - 1_666_666);
+    });
+
+    it('counts a repeat once, and refuses anything more once complete', async () => {
+      await topUp(40_000, id(901));
+      const first = await service.confirm(buyer, orderId, { clientId: id(2) });
+      const repeat = await service.confirm(buyer, orderId, { clientId: id(2) });
+
+      expect(repeat).toEqual({ result: first.result, created: false });
+      expect(balance(shopperA)).toBe(5_000_000);
+      await expect(
+        service.confirm(buyer, orderId, { clientId: id(3) }),
+      ).rejects.toEqual(new ConflictException(ORDER_COMPLETE));
+      await expect(
+        service.payNext(buyer, orderId, { clientId: id(4), count: 1 }),
+      ).rejects.toEqual(new ConflictException(ORDER_COMPLETE));
+    });
+
+    it('lets only the buyer confirm', async () => {
+      await expect(
+        service.confirm(shopperA, orderId, { clientId: id(2) }),
+      ).rejects.toEqual(new ForbiddenException(ONLY_BUYER_CONFIRMS));
+    });
+
+    it('tells both people', async () => {
+      await topUp(40_000, id(901));
+      await service.confirm(buyer, orderId, { clientId: id(2) });
+      expect(sink.mock.calls.map(([who, event]) => [who, event])).toEqual([
+        [buyer, 'order:updated'],
+        [shopperA, 'order:updated'],
+      ]);
     });
   });
 });

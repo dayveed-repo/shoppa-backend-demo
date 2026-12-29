@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
   UnauthorizedException,
@@ -215,11 +216,15 @@ export class WalletsService {
     );
   }
 
-  /** Adds `entry.amount`, or 409 if the wallet would pass the cap. */
+  /**
+   * Adds `entry.amount`, or 409 if the wallet would pass the cap
+   * (`whenFull` words it for someone else's wallet).
+   */
   async credit(
     tx: MoneyTx,
     walletId: string,
     entry: WalletEntry,
+    whenFull: (balance: number) => HttpException = overCap,
   ): Promise<WalletTransactionRow> {
     const { count } = await tx.wallet.updateMany({
       where: {
@@ -229,7 +234,7 @@ export class WalletsService {
       data: { balance: { increment: entry.amount } },
     });
     const { balance } = await this.balanceOf(tx, walletId);
-    if (count === 0) throw overCap(balance);
+    if (count === 0) throw whenFull(balance);
     return this.record(tx, walletId, entry, entry.amount, balance);
   }
 

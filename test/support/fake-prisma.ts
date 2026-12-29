@@ -978,6 +978,11 @@ export function createFakePrisma() {
         }
         return orderView(row);
       },
+      updateMany: async ({ where, data }: { where: Where; data: Where }) => {
+        const hit = orders.filter((o) => matches(o, where));
+        for (const o of hit) applyData(o as never, data);
+        return { count: hit.length };
+      },
       update: async ({
         where,
         data,

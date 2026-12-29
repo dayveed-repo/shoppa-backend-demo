@@ -151,4 +151,57 @@ describe('Order routes (HTTP)', () => {
     expect(after.body.conversation.order.heldAmount).toBe(2_500_000);
     expect(after.body.conversation.offer.status).toBe('IN_PROGRESS');
   });
+
+  it('pays the next payment (201), then confirms (200, and 200 again)', async () => {
+    await topUp(100_000);
+    const { body } = await pay(buyer, { clientId: uuid(1), count: 1 }).expect(
+      201,
+    );
+    const path = `/me/orders/${body.order.id}`;
+
+    const next = await server()
+      .post(`${path}/payments`)
+      .set('Authorization', auth(buyer))
+      .send({ clientId: uuid(2), count: 1 })
+      .expect(201);
+    expect(next.body.order.leftAmount).toBe(0);
+
+    const done = await server()
+      .post(`${path}/confirm`)
+      .set('Authorization', auth(buyer))
+      .send({ clientId: uuid(3) })
+      .expect(200);
+    const again = await server()
+      .post(`${path}/confirm`)
+      .set('Authorization', auth(buyer))
+      .send({ clientId: uuid(3) })
+      .expect(200);
+    expect(again.body).toEqual(done.body);
+    expect(done.body.order.status).toBe('COMPLETED');
+
+    const shopperWallet = await server()
+      .get('/me/wallet')
+      .set('Authorization', auth(shopper))
+      .expect(200);
+    expect(shopperWallet.body.wallet.balanceAmount).toBe(5_000_000);
+  });
+
+  it('answers 403 when the shopper tries to pay or confirm', async () => {
+    await topUp(100_000);
+    const { body } = await pay(buyer, { clientId: uuid(1), count: 1 }).expect(
+      201,
+    );
+    const path = `/me/orders/${body.order.id}`;
+    await server()
+      .post(`${path}/payments`)
+      .set('Authorization', auth(shopper))
+      .send({ clientId: uuid(2), count: 1 })
+      .expect(403);
+    const res = await server()
+      .post(`${path}/confirm`)
+      .set('Authorization', auth(shopper))
+      .send({ clientId: uuid(3) })
+      .expect(403);
+    expect(res.body.message).toBe('Only the buyer can confirm delivery.');
+  });
 });

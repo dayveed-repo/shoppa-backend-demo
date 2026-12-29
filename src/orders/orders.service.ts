@@ -27,7 +27,7 @@ import {
   type OrderResponse,
   type OrderRow,
 } from './order.response.js';
-import type { PayPaymentsBody } from './orders.schemas.js';
+import type { ConfirmOrderBody, PayPaymentsBody } from './orders.schemas.js';
 
 export const ORDER_NOT_FOUND = 'Order not found.';
 export const ONLY_BUYER_PAYS = 'Only the buyer can pay for this offer.';
@@ -35,14 +35,17 @@ export const POST_HAS_ORDER = 'This post already has an order.';
 export const OFFER_DECLINED = 'This offer was declined.';
 export const NOTHING_LEFT = 'Nothing is left to pay.';
 export const ORDER_CHANGED = 'This order just changed. Check it and try again.';
+export const ORDER_COMPLETE = 'This order is complete.';
+export const ONLY_BUYER_PAYS_ORDER = 'Only the buyer can pay for this order.';
+export const ONLY_BUYER_CONFIRMS = 'Only the buyer can confirm delivery.';
+export const SHOPPER_WALLET_FULL =
+  "The shopper's wallet is full, so this payment can't be released yet.";
 
 /** What a payment returns: the order and the buyer's wallet after it. */
 export interface OrderAndWallet {
   order: OrderResponse;
   wallet: WalletResponse;
 }
-
-const plural = (n: number) => `${n} payment${n === 1 ? '' : 's'}`;
 
 /**
  * Orders: paying an offer from the wallet (prompts/06-wallet-payments.md).
@@ -143,7 +146,7 @@ export class OrdersService {
           select: ORDER_SELECT,
         });
 
-        const paid = await this.payNext(
+        const paid = await this.payPayments(
           tx,
           order,
           body.count,
@@ -163,6 +166,121 @@ export class OrdersService {
     return outcome;
   }
 
+  /**
+   * The buyer pays the next `count` unpaid payments, in order. Payments can
+   * be made before their pay-by date.
+   */
+  async payNext(
+    userId: string,
+    orderId: string,
+    body: PayPaymentsBody,
+  ): Promise<MoneyResult<OrderAndWallet>> {
+    const order = await this.orderOf(userId, orderId);
+    if (order.buyerId !== userId) {
+      throw new ForbiddenException(ONLY_BUYER_PAYS_ORDER);
+    }
+    const category = await this.categoryOf(order.postId);
+    const wallet = await this.wallets.ensure(userId);
+
+    const outcome = await this.moneyRequests.once(
+      userId,
+      body.clientId,
+      'PAY',
+      { orderId, count: body.count },
+      async (tx) => {
+        const fresh = await this.lockActive(tx, orderId);
+        const paid = await this.payPayments(
+          tx,
+          fresh,
+          body.count,
+          category,
+          wallet.id,
+        );
+        return {
+          order: toOrderResponse(paid),
+          wallet: await this.wallets.read(tx, wallet.id),
+        };
+      },
+    );
+    this.announce(outcome, order);
+    return outcome;
+  }
+
+  /**
+   * The buyer confirms delivery: pays every payment still unpaid, then moves
+   * everything the order holds (the full offer price) to the shopper's
+   * wallet, and completes the order, the offer and the post. One
+   * transaction: if the buyer is short, nothing happens.
+   */
+  async confirm(
+    userId: string,
+    orderId: string,
+    body: ConfirmOrderBody,
+  ): Promise<MoneyResult<OrderAndWallet>> {
+    const order = await this.orderOf(userId, orderId);
+    if (order.buyerId !== userId) {
+      throw new ForbiddenException(ONLY_BUYER_CONFIRMS);
+    }
+    const category = await this.categoryOf(order.postId);
+    const buyerWallet = await this.wallets.ensure(userId);
+    const shopperWallet = await this.wallets.ensure(order.shopperId);
+
+    const outcome = await this.moneyRequests.once(
+      userId,
+      body.clientId,
+      'CONFIRM',
+      { orderId },
+      async (tx) => {
+        let fresh = await this.lockActive(tx, orderId);
+        const unpaid = fresh.payments.filter((p) => !p.paidAt).length;
+        if (unpaid > 0) {
+          fresh = await this.payPayments(
+            tx,
+            fresh,
+            unpaid,
+            category,
+            buyerWallet.id,
+          );
+        }
+
+        await this.wallets.credit(
+          tx,
+          shopperWallet.id,
+          {
+            kind: 'PAYOUT',
+            amount: fresh.heldAmount,
+            title: `${category} · payout`,
+            orderId,
+          },
+          () => new ConflictException(SHOPPER_WALLET_FULL),
+        );
+        const done = await tx.order.update({
+          where: { id: orderId },
+          data: {
+            heldAmount: { decrement: fresh.heldAmount },
+            status: 'COMPLETED',
+            completedAt: new Date(),
+          },
+          select: ORDER_SELECT,
+        });
+        await tx.offer.updateMany({
+          where: { id: fresh.offerId },
+          data: { status: 'COMPLETED' },
+        });
+        await tx.post.updateMany({
+          where: { id: fresh.postId },
+          data: { status: 'COMPLETED' },
+        });
+        return {
+          order: toOrderResponse(done),
+          wallet: await this.wallets.read(tx, buyerWallet.id),
+        };
+      },
+    );
+    this.announce(outcome, order);
+    return outcome;
+  }
+
   /** One order, to its buyer or its shopper. Anyone else gets the same 404 as a missing one. */
   async findMine(userId: string, orderId: string): Promise<OrderResponse> {
     return toOrderResponse(await this.orderOf(userId, orderId));
@@ -173,7 +291,7 @@ export class OrdersService {
    * one debit for the total (or 409 with the shortfall), one history row per
    * payment, and the total added to the order's held amount.
    */
-  async payNext(
+  private async payPayments(
     tx: MoneyTx,
     order: OrderRow,
     count: number,
@@ -186,7 +304,7 @@ export class OrdersService {
     if (unpaid.length === 0) throw new ConflictException(NOTHING_LEFT);
     if (count > unpaid.length) {
       throw new BadRequestException(
-        `You can pay up to ${plural(unpaid.length)} more.`,
+        `You can pay up to ${unpaid.length} more payment${unpaid.length === 1 ? '' : 's'}.`,
       );
     }
     const toPay = unpaid.slice(0, count);
@@ -233,6 +351,42 @@ export class OrdersService {
     });
     if (!row) throw new NotFoundException(ORDER_NOT_FOUND);
     return row;
+  }
+
+  /**
+   * Locks the order's row for this transaction (so a payment and a
+   * confirmation at the same moment take turns, always locking the order
+   * first) and reads it fresh. 409 once it's complete.
+   */
+  private async lockActive(tx: MoneyTx, orderId: string): Promise<OrderRow> {
+    const { count } = await tx.order.updateMany({
+      where: { id: orderId, status: 'ACTIVE' },
+      data: { updatedAt: new Date() },
+    });
+    if (count === 0) throw new ConflictException(ORDER_COMPLETE);
+    return (await tx.order.findFirst({
+      where: { id: orderId },
+      select: ORDER_SELECT,
+    }))!;
+  }
+
+  private async categoryOf(postId: string): Promise<string> {
+    const post = await this.prisma.post.findFirst({
+      where: { id: postId },
+      select: { category: true },
+    });
+    return post!.category;
+  }
+
+  /** After a new payment or confirmation, both people in the chat hear of it. */
+  private announce(
+    outcome: MoneyResult<OrderAndWallet>,
+    people: { buyerId: string; shopperId: string },
+  ) {
+    const conversationId = outcome.result.order.conversationId;
+    if (outcome.created && conversationId) {
+      this.events.orderUpdated(conversationId, people, outcome.result.order);
+    }
   }
 
   /** The chat with what paying needs. 404 unless the user is in it; 403 for the shopper. */
