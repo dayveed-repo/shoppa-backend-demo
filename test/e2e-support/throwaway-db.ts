@@ -16,6 +16,11 @@ const ROOT = join(import.meta.dirname, '..', '..');
 
 /** Everything the Shoppa migrations create, dropped in this order. */
 const OWNED_TABLES = [
+  'money_requests',
+  'wallet_transactions',
+  'wallets',
+  'order_payments',
+  'orders',
   'message_images',
   'messages',
   'conversations',
@@ -28,6 +33,9 @@ const OWNED_TABLES = [
   '_prisma_migrations',
 ];
 const OWNED_TYPES = [
+  'money_action',
+  'order_status',
+  'wallet_transaction_kind',
   'offer_status',
   'payment_type',
   'post_status',

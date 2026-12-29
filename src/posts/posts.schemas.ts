@@ -82,11 +82,16 @@ export type CreatePostBody = z.infer<typeof createPostSchema>;
 
 export { LIST_LIMITS } from '../common/paging.js';
 
+const POST_STATUSES = Object.values(PostStatus);
+
+/** "OPEN, IN_PROGRESS or COMPLETED". */
+const STATUS_CHOICES = `${POST_STATUSES.slice(0, -1).join(', ')} or ${POST_STATUSES.at(-1)}`;
+
 /** Query of GET /me/posts. `status` left out means every status. */
 export const listMyPostsQuerySchema = pagingQuerySchema.extend({
   status: z
-    .enum(Object.values(PostStatus) as [PostStatus, ...PostStatus[]], {
-      error: `Choose a status of ${Object.values(PostStatus).join(' or ')}.`,
+    .enum(POST_STATUSES as [PostStatus, ...PostStatus[]], {
+      error: `Choose a status of ${STATUS_CHOICES}.`,
     })
     .optional(),
 });

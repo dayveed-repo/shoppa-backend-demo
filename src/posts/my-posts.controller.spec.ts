@@ -111,7 +111,11 @@ describe('My posts routes (HTTP)', () => {
   });
 
   it.each([
-    ['status=DONE', 'status', 'Choose a status of OPEN or COMPLETED.'],
+    [
+      'status=DONE',
+      'status',
+      'Choose a status of OPEN, IN_PROGRESS or COMPLETED.',
+    ],
     ['page=0', 'page', 'Page must be 1 or more.'],
     ['page=two', 'page', 'Page must be a whole number.'],
     ['limit=51', 'limit', 'Limit can be at most 50.'],

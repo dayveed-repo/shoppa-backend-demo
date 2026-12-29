@@ -41,6 +41,10 @@ model User {
   buyerConversations   Conversation[] @relation("ConversationBuyer")
   shopperConversations Conversation[] @relation("ConversationShopper")
   messages             Message[]
+  wallet               Wallet?
+  buyerOrders          Order[]        @relation("OrderBuyer")
+  shopperOrders        Order[]        @relation("OrderShopper")
+  moneyRequests        MoneyRequest[]
 
   @@map("users")
 }
@@ -62,7 +66,9 @@ model RefreshToken {
 
 enum PostStatus {
   OPEN
-  /// Set by a later feature (prompts/03-my-posts.md); nothing sets it yet.
+  /// An offer was paid (prompts/06-wallet-payments.md); no new offers.
+  IN_PROGRESS
+  /// The buyer confirmed delivery.
   COMPLETED
 
   @@map("post_status")
@@ -91,6 +97,8 @@ model Post {
   paymentType     PaymentType      @map("payment_type")
   deliveryAddress String           @map("delivery_address")
   status          PostStatus       @default(OPEN)
+  /// Made by the app for each create, so a repeated request returns the first post.
+  clientId        String?          @map("client_id") @db.Uuid
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz
   buyer           User             @relation(fields: [buyerId], references: [id], onDelete: Cascade)
@@ -98,7 +106,9 @@ model Post {
   instalments     PostInstalment[]
   offers          Offer[]
   conversations   Conversation[]
+  order           Order?
 
+  @@unique([buyerId, clientId])
   @@index([buyerId, createdAt])
   @@map("posts")
 }
@@ -137,9 +147,14 @@ model PostInstalment {
 
 // ---------- Offers (prompts/04-offers.md) ----------
 
-/// ACCEPTED and DECLINED come with the accept feature.
 enum OfferStatus {
   PENDING
+  /// The buyer paid this offer; it has an order.
+  IN_PROGRESS
+  /// Another offer on the post was paid. The chat is read-only.
+  DECLINED
+  /// The buyer confirmed delivery.
+  COMPLETED
 
   @@map("offer_status")
 }
@@ -159,6 +174,7 @@ model Offer {
   post         Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
   shopper      User          @relation(fields: [shopperId], references: [id], onDelete: Cascade)
   conversation Conversation?
+  order        Order?
 
   @@unique([postId, shopperId])
   @@index([postId, createdAt])
@@ -222,4 +238,137 @@ model MessageImage {
 
   @@unique([messageId, position])
   @@map("message_images")
+}
+
+// ---------- Wallets and orders (prompts/06-wallet-payments.md) ----------
+
+/// One per user, made on first use. Mock money only.
+model Wallet {
+  id                String              @id @default(uuid()) @db.Uuid
+  userId            String              @unique @map("user_id") @db.Uuid
+  /// In the currency's smallest unit (kobo for NGN). The database refuses below 0 or above ₦10,000,000.
+  balance           Int                 @default(0)
+  /// ISO 4217 code. Only NGN for now.
+  currency          String              @default("NGN")
+  /// Made-up "Shoppa Demo" account number, AES-256-GCM encrypted (iv:tag:ciphertext, base64).
+  accountNumberEnc  String              @map("account_number_enc")
+  /// HMAC-SHA256 of the number, so two wallets never share one. Never decrypted.
+  accountNumberHash String              @unique @map("account_number_hash")
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions      WalletTransaction[]
+
+  @@map("wallets")
+}
+
+enum WalletTransactionKind {
+  TOP_UP
+  PAYMENT
+  PAYOUT
+
+  @@map("wallet_transaction_kind")
+}
+
+/// The wallet's history. Rows are only ever added.
+model WalletTransaction {
+  id             String                @id @default(uuid()) @db.Uuid
+  walletId       String                @map("wallet_id") @db.Uuid
+  kind           WalletTransactionKind
+  /// Positive in, negative out; smallest unit.
+  amount         Int
+  /// The wallet's balance right after this row.
+  balanceAfter   Int                   @map("balance_after")
+  /// Shown in the app, e.g. "Wallet top-up", "Grocery (food stuffs) · 1st of 3".
+  title          String
+  orderId        String?               @map("order_id") @db.Uuid
+  orderPaymentId String?               @map("order_payment_id") @db.Uuid
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  wallet         Wallet                @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  order          Order?                @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  orderPayment   OrderPayment?         @relation(fields: [orderPaymentId], references: [id], onDelete: SetNull)
+
+  @@index([walletId, createdAt])
+  @@map("wallet_transactions")
+}
+
+enum MoneyAction {
+  TOP_UP
+  PAY
+  CONFIRM
+
+  @@map("money_action")
+}
+
+/// One per money request the app sends, so a repeat returns the first result.
+model MoneyRequest {
+  id          String      @id @default(uuid()) @db.Uuid
+  userId      String      @map("user_id") @db.Uuid
+  /// Made by the app once per action and reused on retry.
+  clientId    String      @map("client_id") @db.Uuid
+  action      MoneyAction
+  /// SHA-256 of the request, so the same clientId with a different request is refused.
+  fingerprint String
+  /// The response the first request got.
+  result      Json
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clientId])
+  @@map("money_requests")
+}
+
+enum OrderStatus {
+  ACTIVE
+  COMPLETED
+
+  @@map("order_status")
+}
+
+/// Made when the buyer pays an offer. One per post; Shoppa holds the money here.
+model Order {
+  id           String              @id @default(uuid()) @db.Uuid
+  postId       String              @unique @map("post_id") @db.Uuid
+  offerId      String              @unique @map("offer_id") @db.Uuid
+  buyerId      String              @map("buyer_id") @db.Uuid
+  shopperId    String              @map("shopper_id") @db.Uuid
+  /// The offer's price, smallest unit. The payments add up to it exactly.
+  priceAmount  Int                 @map("price_amount")
+  currency     String              @default("NGN")
+  paymentType  PaymentType         @map("payment_type")
+  status       OrderStatus         @default(ACTIVE)
+  /// Paid by the buyer and not yet paid out. The database refuses below 0.
+  heldAmount   Int                 @default(0) @map("held_amount")
+  completedAt  DateTime?           @map("completed_at") @db.Timestamptz
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  post         Post                @relation(fields: [postId], references: [id], onDelete: Cascade)
+  offer        Offer               @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  buyer        User                @relation("OrderBuyer", fields: [buyerId], references: [id], onDelete: Cascade)
+  shopper      User                @relation("OrderShopper", fields: [shopperId], references: [id], onDelete: Cascade)
+  payments     OrderPayment[]
+  transactions WalletTransaction[]
+
+  @@index([buyerId])
+  @@index([shopperId])
+  @@map("orders")
+}
+
+/// One scheduled payment. Full payment is a single row at position 1.
+model OrderPayment {
+  id           String              @id @default(uuid()) @db.Uuid
+  orderId      String              @map("order_id") @db.Uuid
+  /// 1-based: 1st payment, 2nd payment, ...
+  position     Int
+  /// Smallest unit. Leftover kobo is on the last payment.
+  amount       Int
+  /// Pay-by date (Africa/Lagos). No reminders or overdue handling.
+  dueOn        DateTime            @map("due_on") @db.Date
+  paidAt       DateTime?           @map("paid_at") @db.Timestamptz
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  order        Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+
+  @@unique([orderId, position])
+  @@map("order_payments")
 }
