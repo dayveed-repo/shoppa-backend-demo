@@ -28,6 +28,19 @@ export const envSchema = z.object({
       /^cloudinary:\/\/[^:/@\s]+:[^@\s]+@[^\s/]+$/,
       'must look like cloudinary://API_KEY:API_SECRET@CLOUD_NAME',
     ),
+  /**
+   * Encrypts wallet account numbers (AES-256-GCM): 32 random bytes, base64.
+   * Changing it makes every stored number unreadable.
+   */
+  WALLET_ENCRYPTION_KEY: z
+    .string()
+    .trim()
+    .refine(
+      (value) =>
+        /^[A-Za-z0-9+/_-]+={0,2}$/.test(value) &&
+        Buffer.from(value, 'base64').length === 32,
+      'must be 32 random bytes in base64',
+    ),
 });
 
 export type Env = z.infer<typeof envSchema>;

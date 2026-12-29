@@ -8,4 +8,5 @@ Object.assign(process.env, {
   JWT_SIGNUP_SECRET: 'signup-secret-signup-secret-signup-secret',
   OTP_CODE: '123456',
   CLOUDINARY_URL: 'cloudinary://key:secret@demo-cloud',
+  WALLET_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
 });

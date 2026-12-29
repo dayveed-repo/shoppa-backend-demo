@@ -6,6 +6,7 @@ const valid = {
   JWT_SIGNUP_SECRET: 's'.repeat(32),
   OTP_CODE: '123456',
   CLOUDINARY_URL: 'cloudinary://key:secret@demo-cloud',
+  WALLET_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
 };
 
 describe('validateEnv', () => {
@@ -49,6 +50,16 @@ describe('validateEnv', () => {
     expect(() =>
       validateEnv({ ...valid, CLOUDINARY_URL: 'https://demo-cloud' }),
     ).toThrow(/CLOUDINARY_URL: must look like cloudinary:\/\//);
+  });
+
+  it.each([
+    ['too short', Buffer.alloc(16, 7).toString('base64')],
+    ['not base64', 'not a key at all, just some words!!'],
+    ['empty', ''],
+  ])('refuses a WALLET_ENCRYPTION_KEY that is %s', (_why, key) => {
+    expect(() => validateEnv({ ...valid, WALLET_ENCRYPTION_KEY: key })).toThrow(
+      /WALLET_ENCRYPTION_KEY: must be 32 random bytes in base64/,
+    );
   });
 
   it('never puts the bad value in the error', () => {
