@@ -12,6 +12,20 @@ const row = {
 };
 
 describe('ChatEventsService', () => {
+  it('sends both people the same order after a payment', () => {
+    const events = new ChatEventsService();
+    const sink = vi.fn();
+    events.attach(sink);
+    const order = { id: 'order-1' } as never;
+
+    events.orderUpdated('chat-1', people, order);
+
+    expect(sink.mock.calls).toEqual([
+      ['buyer-1', 'order:updated', { conversationId: 'chat-1', order }],
+      ['shopper-1', 'order:updated', { conversationId: 'chat-1', order }],
+    ]);
+  });
+
   it('goes nowhere until the realtime gateway plugs in', () => {
     const events = new ChatEventsService();
     expect(() => events.messageSent('chat-1', people, row)).not.toThrow();

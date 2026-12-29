@@ -18,5 +18,6 @@ import { MessagesService } from './messages.service.js';
     ChatEventsService,
     ChatGateway,
   ],
+  exports: [ChatEventsService],
 })
 export class ConversationsModule {}

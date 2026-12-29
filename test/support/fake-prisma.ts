@@ -72,7 +72,7 @@ interface OfferRow {
   shopperId: string;
   priceAmount: number;
   currency: string;
-  status: 'PENDING';
+  status: 'PENDING' | 'IN_PROGRESS' | 'DECLINED' | 'COMPLETED';
   createdAt: Date;
   updatedAt: Date;
 }
@@ -126,6 +126,68 @@ interface OfferCreateData {
   };
 }
 
+interface WalletRow {
+  id: string;
+  userId: string;
+  balance: number;
+  currency: string;
+  accountNumberEnc: string;
+  accountNumberHash: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface WalletTransactionRow {
+  id: string;
+  walletId: string;
+  kind: 'TOP_UP' | 'PAYMENT' | 'PAYOUT';
+  amount: number;
+  balanceAfter: number;
+  title: string;
+  orderId: string | null;
+  orderPaymentId: string | null;
+  createdAt: Date;
+}
+
+interface MoneyRequestRow {
+  id: string;
+  userId: string;
+  clientId: string;
+  action: 'TOP_UP' | 'PAY' | 'CONFIRM';
+  fingerprint: string;
+  result: unknown;
+  createdAt: Date;
+}
+
+interface OrderRow {
+  id: string;
+  postId: string;
+  offerId: string;
+  buyerId: string;
+  shopperId: string;
+  priceAmount: number;
+  currency: string;
+  paymentType: PostRow['paymentType'];
+  status: 'ACTIVE' | 'COMPLETED';
+  heldAmount: number;
+  completedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface OrderPaymentRow {
+  id: string;
+  orderId: string;
+  position: number;
+  amount: number;
+  dueOn: Date;
+  paidAt: Date | null;
+  createdAt: Date;
+}
+
+/** The most a wallet can hold, like the database's CHECK. */
+const MAX_WALLET_BALANCE = 1_000_000_000;
+
 type Where = Record<string, unknown>;
 
 type Order = Record<string, 'asc' | 'desc'>;
@@ -152,17 +214,38 @@ const withChildren = (row: PostRow) => {
   return copy;
 };
 
-/** A field test: a plain value means equals; `{ not }` and `{ in }` like Prisma's. */
+/**
+ * A field test: a plain value means equals; `{ not }`, `{ in }`, `{ gte }`
+ * and `{ lte }` like Prisma's (several together must all hold).
+ */
 const fieldMatches = (actual: unknown, wanted: unknown): boolean => {
   if (wanted instanceof Date) {
     return actual instanceof Date && actual.getTime() === wanted.getTime();
   }
   if (wanted !== null && typeof wanted === 'object') {
-    const op = wanted as { not?: unknown; in?: unknown[] };
-    if ('not' in op) return actual !== op.not;
-    if ('in' in op) return op.in!.includes(actual);
+    const op = wanted as {
+      not?: unknown;
+      in?: unknown[];
+      gte?: number;
+      lte?: number;
+    };
+    return (
+      (!('not' in op) || actual !== op.not) &&
+      (!('in' in op) || op.in!.includes(actual)) &&
+      (op.gte === undefined || (actual as number) >= op.gte) &&
+      (op.lte === undefined || (actual as number) <= op.lte)
+    );
   }
   return actual === wanted;
+};
+
+/** `{ increment }` / `{ decrement }` or a plain value, like Prisma's update data. */
+const applyNumber = (current: number, change: unknown): number => {
+  if (change !== null && typeof change === 'object') {
+    const op = change as { increment?: number; decrement?: number };
+    return current + (op.increment ?? 0) - (op.decrement ?? 0);
+  }
+  return change as number;
 };
 
 const matches = (row: object, where: Where): boolean =>
@@ -198,6 +281,58 @@ export function createFakePrisma() {
   const conversations: ConversationRow[] = [];
   const messages: MessageRow[] = [];
   const messageImages: MessageImageRow[] = [];
+  const wallets: WalletRow[] = [];
+  const walletTransactions: WalletTransactionRow[] = [];
+  const moneyRequests: MoneyRequestRow[] = [];
+  const orders: OrderRow[] = [];
+  const orderPayments: OrderPaymentRow[] = [];
+
+  /** An order as `ORDER_SELECT` reads it: payments in order and its chat. */
+  const orderView = (o: OrderRow) => ({
+    ...structuredClone(o),
+    payments: orderPayments
+      .filter((p) => p.orderId === o.id)
+      .sort((a, b) => a.position - b.position)
+      .map(({ id, position, amount, dueOn, paidAt }) => ({
+        id,
+        position,
+        amount,
+        dueOn: new Date(dueOn),
+        paidAt: paidAt ? new Date(paidAt) : null,
+      })),
+    offer: { conversation: conversationOf(o.offerId) },
+  });
+
+  const recordNotFound = () =>
+    new Prisma.PrismaClientKnownRequestError('Record not found', {
+      code: 'P2025',
+      clientVersion: 'fake',
+    });
+
+  /** Sets plain values and `{ increment }`/`{ decrement }` numbers on a row. */
+  const applyData = (row: Record<string, unknown>, data: Where) => {
+    for (const [key, value] of Object.entries(data)) {
+      row[key] =
+        typeof row[key] === 'number' ? applyNumber(row[key], value) : value;
+    }
+    row.updatedAt = new Date();
+  };
+
+  /** Every table, so an interactive transaction can put them back on error. */
+  const tables = (): unknown[][] => [
+    users,
+    refreshTokens,
+    posts,
+    offers,
+    conversations,
+    messages,
+    messageImages,
+    wallets,
+    walletTransactions,
+    moneyRequests,
+    orders,
+    orderPayments,
+  ];
 
   const person = (id: string) => {
     const u = users.find((row) => row.id === id)!;
@@ -256,11 +391,12 @@ export function createFakePrisma() {
     conversations,
     messages,
     messageImages,
-    /** Array form only: runs the queries and returns their results in order. */
-    $transaction: async <T extends readonly unknown[]>(queries: T) =>
-      Promise.all(queries) as Promise<{
-        -readonly [K in keyof T]: Awaited<T[K]>;
-      }>,
+    wallets,
+    walletTransactions,
+    moneyRequests,
+    orders,
+    orderPayments,
+    $transaction,
     /** Nested create of a post with its items and instalments, like Prisma's. */
     post: {
       count: async ({ where }: { where: Where }) =>
@@ -295,6 +431,17 @@ export function createFakePrisma() {
       findFirst: async ({ where }: { where: Where; include?: unknown }) => {
         const row = posts.find((p) => matches(p, where));
         return row ? withChildren(row) : null;
+      },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: Where;
+        data: { status: PostRow['status'] };
+      }) => {
+        const hit = posts.filter((p) => matches(p, where));
+        for (const p of hit) applyData(p as never, data);
+        return { count: hit.length };
       },
       create: async ({ data }: { data: PostCreateData }) => {
         if (!users.some((u) => u.id === data.buyerId)) {
@@ -347,6 +494,17 @@ export function createFakePrisma() {
       },
       count: async ({ where }: { where: Where }) =>
         offers.filter((o) => matches(o, where)).length,
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: Where;
+        data: { status: OfferRow['status'] };
+      }) => {
+        const hit = offers.filter((o) => matches(o, where));
+        for (const o of hit) applyData(o as never, data);
+        return { count: hit.length };
+      },
       findMany: async ({
         where,
         orderBy,
@@ -523,6 +681,10 @@ export function createFakePrisma() {
             priceAmount: offer.priceAmount,
             currency: offer.currency,
             status: offer.status,
+            order: (() => {
+              const o = orders.find((row) => row.offerId === offer.id);
+              return o ? orderView(o) : null;
+            })(),
           },
           post: withChildren(posts.find((p) => p.id === c.postId)!),
         };
@@ -619,6 +781,233 @@ export function createFakePrisma() {
         return { count: hit.length };
       },
     },
+    /** Wallets with their unique user and number hash, and the balance CHECK. */
+    wallet: {
+      findUnique: async ({ where }: { where: Where; select?: unknown }) => {
+        const row = wallets.find((w) => matches(w, where));
+        return row ? { ...row } : null;
+      },
+      findUniqueOrThrow: async ({
+        where,
+      }: {
+        where: Where;
+        select?: unknown;
+      }) => {
+        const row = wallets.find((w) => matches(w, where));
+        if (!row) {
+          throw new Prisma.PrismaClientKnownRequestError('Record not found', {
+            code: 'P2025',
+            clientVersion: 'fake',
+          });
+        }
+        return { ...row };
+      },
+      create: async ({
+        data,
+      }: {
+        data: {
+          userId: string;
+          accountNumberEnc: string;
+          accountNumberHash: string;
+        };
+        select?: unknown;
+      }) => {
+        if (!users.some((u) => u.id === data.userId)) throw missingRelation();
+        if (wallets.some((w) => w.userId === data.userId))
+          throw uniqueClash('user_id');
+        if (wallets.some((w) => w.accountNumberHash === data.accountNumberHash))
+          throw uniqueClash('account_number_hash');
+        const now = new Date();
+        const row: WalletRow = {
+          id: randomUUID(),
+          balance: 0,
+          currency: 'NGN',
+          createdAt: now,
+          updatedAt: now,
+          ...data,
+        };
+        wallets.push(row);
+        return { ...row };
+      },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: Where;
+        data: { balance: unknown };
+      }) => {
+        const hit = wallets.filter((w) => matches(w, where));
+        for (const w of hit) {
+          const balance = applyNumber(w.balance, data.balance);
+          if (balance < 0 || balance > MAX_WALLET_BALANCE) {
+            throw new Error('wallets_balance_range check failed');
+          }
+          w.balance = balance;
+          w.updatedAt = new Date();
+        }
+        return { count: hit.length };
+      },
+    },
+    /** Wallet history: only ever added to. */
+    walletTransaction: {
+      count: async ({ where }: { where: Where }) =>
+        walletTransactions.filter((t) => matches(t, where)).length,
+      findMany: async ({
+        where,
+        orderBy,
+        skip = 0,
+        take,
+      }: {
+        where: Where;
+        orderBy: Order[];
+        skip?: number;
+        take?: number;
+        select?: unknown;
+      }) =>
+        walletTransactions
+          .filter((t) => matches(t, where))
+          .sort(byOrder<WalletTransactionRow>(orderBy))
+          .slice(skip, take === undefined ? undefined : skip + take)
+          .map((t) => ({ ...t })),
+      create: async ({
+        data,
+      }: {
+        data: Omit<WalletTransactionRow, 'id' | 'createdAt'>;
+        select?: unknown;
+      }) => {
+        if (!wallets.some((w) => w.id === data.walletId))
+          throw missingRelation();
+        if (data.amount === 0) throw new Error('amount_not_zero check failed');
+        const row: WalletTransactionRow = {
+          ...data,
+          id: randomUUID(),
+          createdAt: new Date(),
+        };
+        walletTransactions.push(row);
+        return { ...row };
+      },
+    },
+    /** One per money request, unique per user and `clientId`. */
+    moneyRequest: {
+      findUnique: async ({
+        where,
+      }: {
+        where: { userId_clientId: { userId: string; clientId: string } };
+        select?: unknown;
+      }) => {
+        const { userId, clientId } = where.userId_clientId;
+        const row = moneyRequests.find(
+          (r) => r.userId === userId && r.clientId === clientId,
+        );
+        return row ? structuredClone(row) : null;
+      },
+      create: async ({
+        data,
+      }: {
+        data: Omit<MoneyRequestRow, 'id' | 'createdAt'>;
+      }) => {
+        if (
+          moneyRequests.some(
+            (r) => r.userId === data.userId && r.clientId === data.clientId,
+          )
+        ) {
+          throw uniqueClash('client_id');
+        }
+        const row: MoneyRequestRow = {
+          ...data,
+          // Stored as JSON, like Postgres: dates and the like become strings.
+          result: JSON.parse(JSON.stringify(data.result)),
+          id: randomUUID(),
+          createdAt: new Date(),
+        };
+        moneyRequests.push(row);
+        return { ...row };
+      },
+    },
+    /**
+     * Orders with their nested payments, unique per post and per offer, and
+     * the held amount's CHECK (0 to the price).
+     */
+    order: {
+      findFirst: async ({ where }: { where: Where; select?: unknown }) => {
+        const row = orders.find((o) => matches(o, where));
+        return row ? orderView(row) : null;
+      },
+      create: async ({
+        data,
+      }: {
+        data: Omit<
+          OrderRow,
+          | 'id'
+          | 'status'
+          | 'heldAmount'
+          | 'completedAt'
+          | 'createdAt'
+          | 'updatedAt'
+        > & {
+          payments: {
+            create: { position: number; amount: number; dueOn: Date }[];
+          };
+        };
+        select?: unknown;
+      }) => {
+        const { payments, ...fields } = data;
+        if (orders.some((o) => o.postId === fields.postId))
+          throw uniqueClash('post_id');
+        if (orders.some((o) => o.offerId === fields.offerId))
+          throw uniqueClash('offer_id');
+        const now = new Date();
+        const row: OrderRow = {
+          ...fields,
+          id: randomUUID(),
+          status: 'ACTIVE',
+          heldAmount: 0,
+          completedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        orders.push(row);
+        for (const p of payments.create) {
+          orderPayments.push({
+            ...p,
+            id: randomUUID(),
+            orderId: row.id,
+            paidAt: null,
+            createdAt: now,
+          });
+        }
+        return orderView(row);
+      },
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: Where;
+        select?: unknown;
+      }) => {
+        const row = orders.find((o) => o.id === where.id);
+        if (!row) throw recordNotFound();
+        applyData(row as never, data);
+        if (row.heldAmount < 0 || row.heldAmount > row.priceAmount) {
+          throw new Error('orders_held_amount_range check failed');
+        }
+        return orderView(row);
+      },
+    },
+    orderPayment: {
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: Where;
+        data: { paidAt: Date };
+      }) => {
+        const hit = orderPayments.filter((p) => matches(p, where));
+        for (const p of hit) p.paidAt = data.paidAt;
+        return { count: hit.length };
+      },
+    },
     user: {
       findFirst: async ({
         where,
@@ -706,6 +1095,30 @@ export function createFakePrisma() {
       },
     },
   };
+  /**
+   * Array form: runs the queries and returns their results in order.
+   * Function form (interactive): runs it with this client; if it throws,
+   * every table goes back to how it was, like a rolled-back transaction.
+   * (Requests at the same moment aren't simulated: the end-to-end tests
+   * cover those on Postgres.)
+   */
+  async function $transaction<T extends readonly unknown[]>(
+    queries: T,
+  ): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }>;
+  async function $transaction<R>(
+    work: (tx: typeof client) => Promise<R>,
+  ): Promise<R>;
+  async function $transaction(arg: unknown): Promise<unknown> {
+    if (typeof arg !== 'function') return Promise.all(arg as unknown[]);
+    const before = tables().map((rows) => structuredClone(rows));
+    try {
+      return await (arg as (tx: typeof client) => Promise<unknown>)(client);
+    } catch (error) {
+      tables().forEach((rows, i) => rows.splice(0, rows.length, ...before[i]));
+      throw error;
+    }
+  }
+
   return client;
 }
 

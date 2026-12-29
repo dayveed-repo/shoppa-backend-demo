@@ -2,6 +2,11 @@ import type { PageInfo } from '../common/paging.js';
 import type { OfferStatus } from '../generated/prisma/enums.js';
 import { shortName } from '../offers/offer.response.js';
 import {
+  toOrderResponse,
+  type OrderResponse,
+  type OrderRow,
+} from '../orders/order.response.js';
+import {
   toPostResponse,
   type PostResponse,
   type PostWithChildren,
@@ -51,6 +56,8 @@ export interface ConversationDetail {
     currency: string;
     status: OfferStatus;
   };
+  /** Made when the buyer pays the offer; null until then. */
+  order: OrderResponse | null;
   post: PostResponse;
 }
 
@@ -88,6 +95,7 @@ export interface ConversationDetailRow {
     priceAmount: number;
     currency: string;
     status: OfferStatus;
+    order: OrderRow | null;
   };
   post: PostWithChildren;
 }
@@ -144,6 +152,7 @@ export function toConversationDetail(
       currency: row.offer.currency,
       status: row.offer.status,
     },
+    order: row.offer.order ? toOrderResponse(row.offer.order) : null,
     post: toPostResponse(row.post),
   };
 }

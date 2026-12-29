@@ -1,12 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { pageInfo, skipFor, type PagingQuery } from '../common/paging.js';
 import { UUID } from '../common/uuid.js';
 import { Prisma } from '../generated/prisma/client.js';
+import type { OfferStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CloudinaryService } from '../uploads/cloudinary.service.js';
 import { ChatEventsService, type ChatPeople } from './chat-events.service.js';
@@ -27,6 +29,9 @@ import {
   SEND_AGAIN,
   type SendMessageBody,
 } from './messages.schemas.js';
+
+/** Another offer on the post was paid: the chat can be read but not added to. */
+export const CHAT_CLOSED = 'This offer was declined, so the chat is closed.';
 
 /** A send's result: `created` is false when the `clientId` was already used. */
 export interface SendResult {
@@ -77,6 +82,9 @@ export class MessagesService {
     body: SendMessageBody,
   ): Promise<SendResult> {
     const chat = await this.chatOf(userId, conversationId);
+    if (chat.offerStatus === 'DECLINED') {
+      throw new ForbiddenException(CHAT_CLOSED);
+    }
     this.checkImages(body.images);
 
     const earlier = await this.findSent(userId, conversationId, body.clientId);
@@ -149,20 +157,28 @@ export class MessagesService {
     return { read: count, readAt: readAt.toISOString() };
   }
 
-  /** The chat's two people, or 404 when the user isn't one of them. */
+  /** The chat's two people and its offer's status, or 404 when the user isn't one of them. */
   private async chatOf(
     userId: string,
     conversationId: string,
-  ): Promise<ChatPeople> {
+  ): Promise<ChatPeople & { offerStatus: OfferStatus }> {
     if (!UUID.test(conversationId)) {
       throw new NotFoundException(CONVERSATION_NOT_FOUND);
     }
     const chat = await this.prisma.conversation.findFirst({
       where: { id: conversationId, ...inChat(userId) },
-      select: { buyerId: true, shopperId: true },
+      select: {
+        buyerId: true,
+        shopperId: true,
+        offer: { select: { status: true } },
+      },
     });
     if (!chat) throw new NotFoundException(CONVERSATION_NOT_FOUND);
-    return { buyerId: chat.buyerId, shopperId: chat.shopperId };
+    return {
+      buyerId: chat.buyerId,
+      shopperId: chat.shopperId,
+      offerStatus: chat.offer.status,
+    };
   }
 
   /**

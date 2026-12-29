@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -17,7 +18,7 @@ import {
   type ChatEventSink,
 } from './chat-events.service.js';
 import { CONVERSATION_NOT_FOUND } from './conversations.service.js';
-import { MessagesService } from './messages.service.js';
+import { CHAT_CLOSED, MessagesService } from './messages.service.js';
 import { PHOTO_AGAIN, SEND_AGAIN } from './messages.schemas.js';
 
 const photo = (name: string, width = 1280, height = 960) => ({
@@ -115,6 +116,26 @@ describe('MessagesService', () => {
     });
 
   describe('send', () => {
+    it('refuses a send once the offer is declined, from either side, but the chat stays readable', async () => {
+      prisma.offers[0].status = 'DECLINED';
+
+      await expect(send(shopper)).rejects.toEqual(
+        new ForbiddenException(CHAT_CLOSED),
+      );
+      await expect(send(buyer)).rejects.toEqual(
+        new ForbiddenException(CHAT_CLOSED),
+      );
+      expect(prisma.messages).toHaveLength(1);
+      expect(sink).not.toHaveBeenCalled();
+      const page = await service.list(shopper, chatId, { page: 1, limit: 30 });
+      expect(page.total).toBe(1);
+    });
+
+    it('still sends once the offer is paid (in progress)', async () => {
+      prisma.offers[0].status = 'IN_PROGRESS';
+      await expect(send(shopper)).resolves.toMatchObject({ created: true });
+    });
+
     it('saves the message, moves the chat to now and tells both people', async () => {
       const before = Date.now();
       const { message, created } = await send(buyer);

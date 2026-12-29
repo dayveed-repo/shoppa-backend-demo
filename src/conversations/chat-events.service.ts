@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { OrderResponse } from '../orders/order.response.js';
 import { toMessageResponse, type MessageRow } from './message.response.js';
 
 /** The two people in a chat. */
@@ -19,7 +20,8 @@ export type ChatEventSink = (
 
 /**
  * What the chat tells both people as it happens (prompts/05-messaging.md):
- * `message:new` after a send and `messages:read` after a chat is read.
+ * `message:new` after a send, `messages:read` after a chat is read, and
+ * `order:updated` after its offer is paid for (prompts/06-wallet-payments.md).
  * Nothing here knows about sockets, so the message routes work and test the
  * same with or without the gateway.
  */
@@ -38,6 +40,17 @@ export class ChatEventsService {
         conversationId,
         message: toMessageResponse(row, userId),
       });
+    }
+  }
+
+  /** Both people get the same order: there's nothing per person in it. */
+  orderUpdated(
+    conversationId: string,
+    people: ChatPeople,
+    order: OrderResponse,
+  ) {
+    for (const userId of [people.buyerId, people.shopperId]) {
+      this.sink(userId, 'order:updated', { conversationId, order });
     }
   }
 

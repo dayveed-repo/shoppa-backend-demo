@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { pageInfo, skipFor, type PagingQuery } from '../common/paging.js';
 import { UUID } from '../common/uuid.js';
+import { ORDER_SELECT } from '../orders/order.response.js';
 import { POST_CHILDREN } from '../posts/posts.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
@@ -99,7 +100,13 @@ export class ConversationsService {
         buyer: PERSON,
         shopper: PERSON,
         offer: {
-          select: { id: true, priceAmount: true, currency: true, status: true },
+          select: {
+            id: true,
+            priceAmount: true,
+            currency: true,
+            status: true,
+            order: { select: ORDER_SELECT },
+          },
         },
         post: { include: POST_CHILDREN },
       },
