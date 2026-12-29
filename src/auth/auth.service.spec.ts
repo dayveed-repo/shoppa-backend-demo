@@ -190,6 +190,8 @@ describe('login', () => {
     );
   });
 
+  // Real password checks (argon2): more than the default 5 seconds when the
+  // whole suite runs at once.
   it('answers a wrong password and an unknown number the same way', async () => {
     const wrongPassword = await service
       .login(PHONE, 'Password2')
@@ -203,5 +205,5 @@ describe('login', () => {
     expect(unknownPhone).toEqual(
       new UnauthorizedException(LOGIN_FAILED_MESSAGE),
     );
-  });
+  }, 15_000);
 });

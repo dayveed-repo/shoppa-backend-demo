@@ -202,12 +202,13 @@ describe('Auth routes (HTTP)', () => {
       expect(res.body.user.phone).toBe('+2348031234567');
     });
 
+    // Real password checks: slow, like the rate-limit test below.
     it('answers a wrong password and an unknown number with the same 401', async () => {
       const wrong = await login(undefined, 'Password2').expect(401);
       const unknown = await login('08039999999').expect(401);
       expect(wrong.body).toEqual(unknown.body);
       expect(wrong.body.message).toBe('Phone number or password is incorrect.');
-    });
+    }, 15_000);
 
     // Five real password checks: slow on purpose, so it gets more than the
     // default 5 seconds when the whole suite runs at once.
