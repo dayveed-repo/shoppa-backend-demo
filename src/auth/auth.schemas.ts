@@ -12,12 +12,14 @@ import type { TokenPair } from './token.service.js';
 export const requestCodeSchema = z.object({ phone: phoneSchema });
 export type RequestCodeBody = z.infer<typeof requestCodeSchema>;
 
+const codeSchema = z
+  .string({ error: 'Enter the 6-digit code.' })
+  .trim()
+  .regex(/^\d{6}$/, 'Enter the 6-digit code.');
+
 export const verifyCodeSchema = z.object({
   phone: phoneSchema,
-  code: z
-    .string({ error: 'Enter the 6-digit code.' })
-    .trim()
-    .regex(/^\d{6}$/, 'Enter the 6-digit code.'),
+  code: codeSchema,
 });
 export type VerifyCodeBody = z.infer<typeof verifyCodeSchema>;
 
@@ -71,3 +73,21 @@ export const refreshTokenSchema = z.object({
     .min(1, 'Missing refresh token.'),
 });
 export type RefreshTokenBody = z.infer<typeof refreshTokenSchema>;
+
+/** POST /me/password/verify: the code sent to the signed-in user's phone. */
+export const resetCodeSchema = z.object({ code: codeSchema });
+export type ResetCodeBody = z.infer<typeof resetCodeSchema>;
+
+export interface ResetCodeResponse {
+  /** Proves the code was right; POST /me/password needs it. Lasts 30 minutes. */
+  resetToken: string;
+}
+
+const CODE_FIRST = 'Your code has expired. Request a new one.';
+
+/** POST /me/password. Confirming the password is the app's job (prompts/07). */
+export const newPasswordSchema = z.object({
+  resetToken: z.string({ error: CODE_FIRST }).trim().min(1, CODE_FIRST),
+  password: passwordSchema,
+});
+export type NewPasswordBody = z.infer<typeof newPasswordSchema>;

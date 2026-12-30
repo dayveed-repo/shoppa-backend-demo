@@ -67,9 +67,7 @@ export class AuthService {
 
   /** Checks the code and returns the 30-minute sign-up pass for this phone. */
   async verifyCode(phone: string, code: string): Promise<VerifyCodeResponse> {
-    if (!this.codeMatches(code)) {
-      throw new UnauthorizedException(INCORRECT_CODE_MESSAGE);
-    }
+    this.checkCode(code);
     // Checked again: the number may have been registered since the code was sent.
     await this.ensureFree({ phone });
     return { signupToken: await this.signupTokens.issue(phone) };
@@ -133,6 +131,13 @@ export class AuthService {
       user: toUserResponse(user),
       ...(await this.tokens.issue(user.id)),
     };
+  }
+
+  /** 401 "Incorrect code." unless it is the code; shared with password reset. */
+  checkCode(code: string): void {
+    if (!this.codeMatches(code)) {
+      throw new UnauthorizedException(INCORRECT_CODE_MESSAGE);
+    }
   }
 
   private codeMatches(code: string): boolean {
