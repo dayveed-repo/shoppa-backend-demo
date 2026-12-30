@@ -30,8 +30,11 @@ export const EMAIL_TAKEN_MESSAGE = 'This email address already has an account.';
 export const INCORRECT_CODE_MESSAGE = 'Incorrect code.';
 export const LOGIN_FAILED_MESSAGE = 'Phone number or password is incorrect.';
 
-/** 409 that also says which field clashed, so the app can show it there. */
-function taken(field: 'phone' | 'email'): ConflictException {
+/**
+ * 409 that also says which field clashed, so the app can show it there.
+ * Profile updates use it too.
+ */
+export function taken(field: 'phone' | 'email'): ConflictException {
   const message = field === 'phone' ? PHONE_TAKEN_MESSAGE : EMAIL_TAKEN_MESSAGE;
   return new ConflictException({
     statusCode: 409,

@@ -1056,6 +1056,23 @@ export function createFakePrisma() {
         users.push(row);
         return { ...row };
       },
+      update: async ({
+        where,
+        data,
+      }: {
+        where: Where;
+        data: Partial<UserRow>;
+      }) => {
+        const row = users.find((u) => matches(u, where));
+        if (!row) throw recordNotFound();
+        for (const field of ['phone', 'email'] as const) {
+          const wanted = data[field];
+          if (wanted && users.some((u) => u !== row && u[field] === wanted))
+            throw uniqueClash(field);
+        }
+        applyData(row as unknown as Record<string, unknown>, data as Where);
+        return { ...row };
+      },
     },
     refreshToken: {
       create: async ({
