@@ -15,6 +15,7 @@ interface UserRow {
   email: string;
   phone: string;
   passwordHash: string;
+  passwordChangedAt?: Date | null;
   avatarUrl: string | null;
   goal: 'BUY' | 'EARN';
   createdAt: Date;

@@ -31,6 +31,8 @@ model User {
   phone                String         @unique
   /// argon2id hash. Never returned by the API.
   passwordHash         String         @map("password_hash")
+  /// When the password was last reset. A reset pass issued before it is refused, so each pass works once.
+  passwordChangedAt    DateTime?      @map("password_changed_at") @db.Timestamptz
   avatarUrl            String?        @map("avatar_url")
   goal                 UserGoal       @default(BUY)
   createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz
