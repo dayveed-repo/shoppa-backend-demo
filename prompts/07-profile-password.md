@@ -1,6 +1,6 @@
 # 07. Profile and forgot password
 
-Status: approved
+Status: done
 Branch: feature/profile-password
 Date: 2026-12-30
 
@@ -74,4 +74,21 @@ Each step is one commit. Stop after each and wait for the user to commit.
 
 ## Result
 
-Filled in at close-out.
+Built 2026-12-30 on `feature/profile-password`, one commit per step:
+
+1. `96aebb4` feat(users): update the profile. `PATCH /users/me` (multipart, every field optional, email checked before the photo uploads, 409 `fields.email`). 17 service and schema tests, 9 HTTP tests. The 409 builder `taken()` in `auth.service.ts` is now exported and shared.
+2. `efffa3e` feat(auth): add the password reset pass. `users.password_changed_at` column and migration `20261230120000_add_password_changed_at` (written, not applied to the dev database). `ResetTokenService`: `JWT_ACCESS_SECRET`, audience `shoppa:password-reset`, issue time in ms, refused if issued before the last change. 12 tests.
+3. `b131f20` feat(auth): reset the password while signed in. `/me/password/code`, `/verify`, `POST /me/password`; `AuthService.checkCode` shared with sign-up; hash and change time saved with every refresh token deleted in one array `$transaction`, then a new pair. 5 service tests, 9 HTTP tests (old password refused, both phones' refresh tokens refused, pass used once, another user's pass, a bad password keeps the pass). The two-phones test has a 20 s limit: several argon2 hashes are slow when every suite runs together.
+4. docs(auth): this Result, AGENTS.md (profile, reset routes, the pass's audience and one-use rule, testing note), `docs/postman-offers.md` sections 9 and 10.
+
+Checks: Prettier clean, lint clean, 472 unit and HTTP tests pass (twice in a row), build passes, `npm run test:e2e` 20 passed with every migration replayed on `THROW_AWAY_DB` and left empty.
+
+Deviations from the plan:
+
+- None in behaviour. The code rule in `auth.schemas.ts` became one shared `codeSchema` for sign-up and reset.
+
+Still to do:
+
+- Apply `20261230120000_add_password_changed_at` to the dev database (user's call); until then the reset routes fail there.
+- A Postman run-through on the dev database once the migration is applied.
+- Typechecking with spec files (`tsc --noEmit -p tsconfig.json`) reports one old error in `src/conversations/chat.gateway.spec.ts` (`address` on `App`), not from this feature; build and tests pass.

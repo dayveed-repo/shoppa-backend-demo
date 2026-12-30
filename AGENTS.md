@@ -83,8 +83,8 @@ src/
   generated/prisma/    # generated Prisma client (gitignored)
   prisma/              # PrismaModule + PrismaService
   health/              # GET /health
-  auth/                # sign-up, log in, tokens, guard, @Public, @CurrentUser
-  users/               # GET /users/me, user response mapping
+  auth/                # sign-up, log in, tokens, guard, @Public, @CurrentUser, password reset (/me/password)
+  users/               # GET and PATCH /users/me, user response mapping
   uploads/             # Cloudinary, photo file checks (image-file.pipe.ts), POST /uploads/item-images and /message-image
   posts/               # POST /posts, GET /me/posts(/:id), money and instalment rules
   offers/              # POST /posts/:postId/offers, GET /me/posts/:postId/offers
@@ -135,6 +135,10 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - Verification code is the fixed `OTP_CODE` until an SMS service is chosen.
 - `goal` at register is `BUY` (default) or `EARN`. The app only sends `BUY`; shopper (`EARN`) accounts are made through the API (Postman) until the app has a shopper sign-up. Nothing yet restricts actions by goal.
 - Rate limits count signed-in requests per user and signed-out ones per IP (`UserThrottlerGuard`, which runs after `AccessTokenGuard`). Keep that guard order.
+- Profile: `PATCH /users/me`, multipart, every field optional (`firstName`, `lastName`, `email`, `avatar` file) with the sign-up rules. Nothing sent is 400 "Change something to save.". The phone can't be changed and is ignored if sent. The email is checked before the photo uploads (the user's own email isn't a clash), so a taken email (409 `fields.email`, through `taken()` in `auth.service.ts`) never leaves a stray photo. No photo removal, no email verification yet.
+- Forgot password is signed-in only (`PasswordResetController`, `/me/password`): `code` (fixed `OTP_CODE`, nothing sent), `verify` `{ code }` gives a reset pass, then `POST /me/password` `{ resetToken, password }`. Code checking is `AuthService.checkCode`, shared with sign-up. Confirming the password is the app's job; the same password as before is allowed. Only the general limit applies.
+- Reset pass: JWT, 30 minutes, signed with `JWT_ACCESS_SECRET` under its own audience `shoppa:password-reset` (`ResetTokenService`), so it never works as an access token or the other way round. It carries its issue time in ms and works once: a pass issued before `users.password_changed_at` is refused (401 "Your code has expired. Request a new one."), as are another user's pass and an expired one.
+- Saving a new password writes the hash and `passwordChangedAt` and deletes every refresh token of the user in one `$transaction`, then issues this phone a new pair, so other phones are signed out (their access tokens run out within the hour).
 
 ## Posts
 
@@ -196,6 +200,7 @@ Create code with the CLI so files are named and registered consistently: `npx ne
   - Listing and viewing your own posts has unit and HTTP tests only (`src/posts/my-posts.*.spec.ts`), by the user's choice.
   - Offers (a shopper signs up with `EARN` and offers; offer, conversation and first message in Postgres; the buyer's paged list with short names; own post, repeat, completed post; only the owner can list). `test/offers.e2e-spec.ts`.
   - Chat has unit and HTTP tests only, by the user's choice (`src/conversations/*.spec.ts`). The socket is tested with a real `socket.io-client` against the app on a random port (`chat.gateway.spec.ts`).
+  - Profile and password reset have unit and HTTP tests only, by the user's choice (`src/users/*.spec.ts`, `src/auth/reset-token.*`, `src/auth/password-reset.*`).
   - Money (pay an offer in 3, pay the 2nd, pay the rest and confirm, the shopper gets the full price, the other offer's chat closed; two payments at the same moment the balance covers once; the same top-up and payment sent twice at once; after every step, wallets plus held amounts equal top-ups). `test/wallet.e2e-spec.ts`. Only Postgres shows what happens at the same moment: the fake database runs one request at a time.
 - `test/support/fake-prisma.ts` supports interactive `$transaction(fn)`: on a throw every table goes back to how it was. `test/support/seed.ts` makes users, posts and offers for order tests.
 - New tables go into `OWNED_TABLES`/`OWNED_TYPES` (`test/e2e-support/throwaway-db.ts`) and `emptyTables` (`e2e-app.ts`) in the same commit as their migration's tests.

@@ -11,9 +11,10 @@ the app (My posts → the post → Offers), and the chat in the app's Messages t
 - **Backend running:** `npm run start:dev`. It listens on `PORT` from `.env` (3000 by default).
 - **Database up to date:** the offers tables come from the migration
   `20261228190000_add_offers_and_conversations`, and chat's read times and
-  photos from `20261228210000_add_message_read_and_photos`, and wallets and
-  orders from `20261229180000_add_wallets_and_orders`. Until they're applied
-  to the database in `DATABASE_URL`, those routes fail with a 500.
+  photos from `20261228210000_add_message_read_and_photos`, wallets and
+  orders from `20261229180000_add_wallets_and_orders`, and password reset
+  from `20261230120000_add_password_changed_at`. Until they're applied to the
+  database in `DATABASE_URL`, those routes fail with a 500.
 - **`WALLET_ENCRYPTION_KEY` in `.env`:** without it the backend won't start
   (see `.env.example` for how to make one).
 - **A buyer with a post:** sign up in the app and post a list.
@@ -425,6 +426,64 @@ newest first. After the buyer confirms there's one row:
 
 The payout is always the full offer price, in one row, however many payments
 the buyer made.
+
+## 9. Updating a profile
+
+Works for any signed-in account, buyer or shopper.
+
+**PATCH** `{{baseUrl}}/users/me` with `{{shopperToken}}`, Body → **form-data**.
+Send only what changes; each field is optional:
+
+| Key         | Value                                                |
+| ----------- | ---------------------------------------------------- |
+| `firstName` | text, 1 to 50 characters                             |
+| `lastName`  | text, 1 to 50 characters                             |
+| `email`     | an email no other account has                        |
+| `avatar`    | a **file** field (PNG or JPEG, up to 5 MB), optional |
+
+The **200** answer is `{ "user": { … } }` with the saved details. The phone
+number can't be changed: it's ignored if sent.
+
+When it's refused:
+
+| Status | Message                                    | Why                            |
+| ------ | ------------------------------------------ | ------------------------------ |
+| 400    | Change something to save.                  | Nothing was sent               |
+| 400    | Choose a PNG or JPEG image.                | The file isn't PNG or JPEG     |
+| 409    | This email address already has an account. | Another account has that email |
+
+## 10. Resetting a password
+
+Signed in, in three requests. The code is the fixed `OTP_CODE` from `.env`
+(no SMS is sent).
+
+1. **POST** `{{baseUrl}}/me/password/code` with `{{shopperToken}}`, no body →
+   `{ "expiresInSeconds": 30 }`.
+2. **POST** `{{baseUrl}}/me/password/verify` with `{{shopperToken}}` and
+   `{ "code": "<OTP_CODE>" }` → copy `resetToken` (it lasts 30 minutes and
+   works once).
+3. **POST** `{{baseUrl}}/me/password` with `{{shopperToken}}`:
+
+   ```json
+   {
+     "resetToken": "<from step 2>",
+     "password": "<at least 8 characters, an uppercase letter and a number>"
+   }
+   ```
+
+   The **200** answer is a new `{ "accessToken", "refreshToken" }`: save the
+   access token as `shopperToken`. Every other session of that account is
+   signed out: its refresh tokens stop working, and its access tokens within
+   the hour. Log in with the new password from then on.
+
+When it's refused:
+
+| Status | Message                                    | Why                                                         |
+| ------ | ------------------------------------------ | ----------------------------------------------------------- |
+| 401    | Incorrect code.                            | Wrong code in step 2                                        |
+| 400    | Enter the 6-digit code.                    | The code isn't 6 digits                                     |
+| 401    | Your code has expired. Request a new one.  | The pass is over 30 minutes old, used, or another account's |
+| 400    | Your password needs at least 8 characters. | The password breaks a rule (each rule has its own message)  |
 
 ## Making a new shopper
 
