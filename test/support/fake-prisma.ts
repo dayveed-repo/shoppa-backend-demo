@@ -22,6 +22,14 @@ interface UserRow {
   updatedAt: Date;
 }
 
+interface AddressRow {
+  id: string;
+  userId: string;
+  address: string;
+  addressKey: string;
+  createdAt: Date;
+}
+
 interface TokenRow {
   id: string;
   userId: string;
@@ -287,6 +295,7 @@ export function createFakePrisma() {
   const moneyRequests: MoneyRequestRow[] = [];
   const orders: OrderRow[] = [];
   const orderPayments: OrderPaymentRow[] = [];
+  const addresses: AddressRow[] = [];
 
   /** An order as `ORDER_SELECT` reads it: payments in order and its chat. */
   const orderView = (o: OrderRow) => ({
@@ -333,6 +342,7 @@ export function createFakePrisma() {
     moneyRequests,
     orders,
     orderPayments,
+    addresses,
   ];
 
   const person = (id: string) => {
@@ -1073,6 +1083,61 @@ export function createFakePrisma() {
         }
         applyData(row as unknown as Record<string, unknown>, data as Where);
         return { ...row };
+      },
+    },
+    /** Saved addresses, unique per (userId, addressKey) with Prisma's real P2002. */
+    address: {
+      count: async ({ where }: { where: Where }) =>
+        addresses.filter((a) => matches(a, where)).length,
+      findMany: async ({
+        where,
+        orderBy,
+        skip = 0,
+        take,
+        select,
+      }: {
+        where: Where;
+        orderBy: Order[];
+        skip?: number;
+        take?: number;
+        select?: Record<string, boolean>;
+      }) =>
+        addresses
+          .filter((a) => matches(a, where))
+          .sort(byOrder<AddressRow>(orderBy))
+          .slice(skip, take === undefined ? undefined : skip + take)
+          .map((a) => pick(a, select)),
+      create: async ({
+        data,
+        select,
+      }: {
+        data: Omit<AddressRow, 'id' | 'createdAt'>;
+        select?: Record<string, boolean>;
+      }) => {
+        if (!users.some((u) => u.id === data.userId)) throw missingRelation();
+        if (
+          addresses.some(
+            (a) => a.userId === data.userId && a.addressKey === data.addressKey,
+          )
+        )
+          throw uniqueClash('addressKey');
+        const row: AddressRow = {
+          ...data,
+          id: randomUUID(),
+          createdAt: new Date(),
+        };
+        addresses.push(row);
+        return pick(row, select);
+      },
+      deleteMany: async ({ where }: { where: Where }) => {
+        let count = 0;
+        for (let i = addresses.length - 1; i >= 0; i--) {
+          if (matches(addresses[i], where)) {
+            addresses.splice(i, 1);
+            count++;
+          }
+        }
+        return { count };
       },
     },
     refreshToken: {

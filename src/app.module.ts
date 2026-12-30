@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AccessTokenGuard } from './auth/access-token.guard.js';
+import { AddressesModule } from './addresses/addresses.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ConversationsModule } from './conversations/conversations.module.js';
 import { createValidationPipe } from './common/validation.pipe.js';
@@ -34,6 +35,7 @@ import { WalletsModule } from './wallets/wallets.module.js';
     ConversationsModule,
     WalletsModule,
     OrdersModule,
+    AddressesModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },
