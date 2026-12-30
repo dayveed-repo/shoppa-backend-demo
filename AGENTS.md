@@ -91,6 +91,7 @@ src/
   conversations/       # chats and messages under /me/conversations, chat events, socket gateway
   wallets/             # /me/wallet, top-ups, account-number encryption, money requests (counted once)
   orders/              # paying an offer (/me/conversations/:id/order), /me/orders/:id, payments, confirm
+  addresses/           # saved delivery addresses under /me/addresses
   <feature>/
     <feature>.module.ts
     <feature>.controller.ts
@@ -150,6 +151,14 @@ Create code with the CLI so files are named and registered consistently: `npx ne
 - 10 posts a minute per user. Photos uploaded for a post that is never sent stay in Cloudinary; cleaning them up is a later feature.
 - `PostStatus` is `OPEN`, `IN_PROGRESS` (an offer was paid) or `COMPLETED` (the buyer confirmed delivery). Only orders change it (see Wallet and orders). `GET /me/posts?status=` takes any of the three.
 - `GET /me/posts?status=&page=&limit=` lists the buyer's posts newest first as summaries (`toPostSummary`: no note, items or instalments, plus `itemCount`). `GET /me/posts/:id` returns `{ post }` in the same shape as `POST /posts` (`toPostResponse`), or 404 "Post not found." (`PostsService.findMine`). Both use the general 60-a-minute limit.
+
+## Saved addresses
+
+- `GET /me/addresses?page=&limit=` (newest first, 20 a page), `POST /me/addresses` `{ address }` (201 `{ address }`), `DELETE /me/addresses/:id` (204). Every query is scoped to the token's user; a missing id, someone else's or a non-UUID is 404 "Address not found."
+- Text only (no label or coordinates): trimmed, runs of spaces and line breaks become one space (`tidyAddress`), 5 to 200 characters, errors under `fields.address`.
+- No limit on how many. The same address twice is refused per user through the stored `address_key` (lowercased, single spaces; unique with `user_id`): 409 `{ message, fields: { address } }` "You've already saved this address." Two people may save the same address.
+- Removing deletes the row for good. Posts keep their own copy of the text (`delivery_address`), so a saved address is never linked to a post or order. The app saves an address from the post flow through the same `POST`; a post's current location is never saved.
+- General 60-a-minute limit only. Unit and HTTP tests only, by the user's choice (`src/addresses/*.spec.ts`). No Postman section.
 
 ## Offers
 
